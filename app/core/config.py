@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     JINA_RERANKER_MODEL: str = "jina-reranker-v2-base-multilingual"
     
     # Gemini AI Configuration
-    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_API_KEY: str
     GEMINI_MODEL: str = "gemini-3.1-flash-lite-preview"
     
     # Admin Configuration
