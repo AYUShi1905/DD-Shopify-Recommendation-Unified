@@ -26,10 +26,10 @@ class ProductUpsert(BaseModel):
     
     # 2. Search Core (Top-level fields used for Vectorization)
     title: str
-    description: Optional[str] = ""
-    brand: Optional[str] = None
-    category: Optional[str] = None
-    tags: List[str] = Field(default_factory=list)
+    description: str
+    brand: str
+    category: str 
+    tags: List[str]
     
     # 3. Commerce Metadata (Nested object for Filtering)
     metadata: ProductMetadata
