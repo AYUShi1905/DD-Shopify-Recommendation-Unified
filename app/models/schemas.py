@@ -118,3 +118,10 @@ class DependenciesHealth(BaseModel):
 class HealthResponse(BaseModel):
     system: str
     dependencies: DependenciesHealth
+
+class CategoryNormalizationRequest(BaseModel):
+    categories: List[str]
+
+class CategoryNormalizationResponse(BaseModel):
+    status: str
+    normalized_groups: Dict[str, List[str]]

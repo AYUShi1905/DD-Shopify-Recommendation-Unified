@@ -6,7 +6,9 @@ from api.search import router as search_router
 from api.recommend import router as recommend_router
 from api.admin import router as admin_router
 from api.health import router as health_router
+from api.utils import router as utils_router
 from services.indexer import product_indexer
+from services.gemini import gemini_service
 from core.config import settings
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
     # SHUTDOWN: Clean up resources if needed
     logger.info("SYSTEM SHUTDOWN: Closing connections...")
     await product_indexer.close()
+    await gemini_service.close()
 
 app = FastAPI(
     title="Unified Shopify Recommendation Engine",
@@ -63,6 +66,7 @@ app.include_router(search_router, prefix="/search", tags=["Search"])
 app.include_router(recommend_router, prefix="/recommend", tags=["Recommend"])
 app.include_router(admin_router, prefix="/admin", tags=["Admin"])
 app.include_router(health_router, prefix="/health", tags=["Health"])
+app.include_router(utils_router, prefix="/utils", tags=["Utils"])
 
 @app.get("/")
 async def root():
