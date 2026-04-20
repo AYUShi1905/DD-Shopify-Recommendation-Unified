@@ -73,7 +73,7 @@ class IndexerService(QdrantBaseService):
             await self.client.create_payload_index(
                 collection_name=self.collection_name,
                 field_name=field,
-                field_schema="integer" if "weight" in field else "float"
+                field_schema="float"
             )
             
         await self.client.create_payload_index(
@@ -108,17 +108,16 @@ class IndexerService(QdrantBaseService):
 
         # 3. Build Point Structs
         points = []
-        list_metadata_fields = ["color", "size", "material", "gender", "age_group", "season", "collection"]
+        list_metadata_fields = ["color", "size", "material", "gender", "age_group", "season", "collection", "weight", "price"]
         
         for i, p in enumerate(products):
             # Deterministic UUID based on store + product pair
             point_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{store_id}_{p.product_id}"))
             
-            # Normalize metadata lists: lowercase, trim, deduplicate
+            # Normalize metadata lists: lowercase (for strings), trim, deduplicate
             metadata_dict = p.metadata.model_dump(exclude_none=True)
             for field in list_metadata_fields:
                 if field in metadata_dict and isinstance(metadata_dict[field], list):
-                    # Lowercase, strip, and remove duplicates while maintaining order if possible
                     seen = set()
                     normalized_list = []
                     for item in metadata_dict[field]:
@@ -127,6 +126,10 @@ class IndexerService(QdrantBaseService):
                             if clean_item and clean_item not in seen:
                                 normalized_list.append(clean_item)
                                 seen.add(clean_item)
+                        elif isinstance(item, (int, float)):
+                            if item not in seen:
+                                normalized_list.append(item)
+                                seen.add(item)
                     metadata_dict[field] = normalized_list
 
             payload = {

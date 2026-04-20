@@ -3,10 +3,10 @@ from typing import List, Optional, Dict, Any
 
 class ProductMetadata(BaseModel):
     # Numeric Attributes (Indexed as Range)
-    price: Optional[float] = None
+    price: List[float] = Field(default_factory=list)
     discount: Optional[float] = None
     rating: Optional[float] = None
-    weight: Optional[float] = None
+    weight: List[float] = Field(default_factory=list)
     
     # Variant / Physical Attributes (Indexed as Keyword)
     color: List[str] = Field(default_factory=list)
