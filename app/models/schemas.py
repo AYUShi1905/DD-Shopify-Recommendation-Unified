@@ -9,13 +9,13 @@ class ProductMetadata(BaseModel):
     weight: Optional[float] = None
     
     # Variant / Physical Attributes (Indexed as Keyword)
-    color: Optional[str] = None
-    size: Optional[str] = None
-    material: Optional[str] = None
-    gender: Optional[str] = None
-    age_group: Optional[str] = None
-    season: Optional[str] = None
-    collection: Optional[str] = None
+    color: List[str] = Field(default_factory=list)
+    size: List[str] = Field(default_factory=list)
+    material: List[str] = Field(default_factory=list)
+    gender: List[str] = Field(default_factory=list)
+    age_group: List[str] = Field(default_factory=list)
+    season: List[str] = Field(default_factory=list)
+    collection: List[str] = Field(default_factory=list)
     
     # State Attributes (Indexed as Boolean)
     is_available: bool = True

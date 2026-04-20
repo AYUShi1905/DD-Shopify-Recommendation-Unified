@@ -108,10 +108,27 @@ class IndexerService(QdrantBaseService):
 
         # 3. Build Point Structs
         points = []
+        list_metadata_fields = ["color", "size", "material", "gender", "age_group", "season", "collection"]
+        
         for i, p in enumerate(products):
             # Deterministic UUID based on store + product pair
             point_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{store_id}_{p.product_id}"))
             
+            # Normalize metadata lists: lowercase, trim, deduplicate
+            metadata_dict = p.metadata.model_dump(exclude_none=True)
+            for field in list_metadata_fields:
+                if field in metadata_dict and isinstance(metadata_dict[field], list):
+                    # Lowercase, strip, and remove duplicates while maintaining order if possible
+                    seen = set()
+                    normalized_list = []
+                    for item in metadata_dict[field]:
+                        if isinstance(item, str):
+                            clean_item = item.strip().lower()
+                            if clean_item and clean_item not in seen:
+                                normalized_list.append(clean_item)
+                                seen.add(clean_item)
+                    metadata_dict[field] = normalized_list
+
             payload = {
                 "store_id": store_id,
                 "product_id": p.product_id,
@@ -120,7 +137,7 @@ class IndexerService(QdrantBaseService):
                 "brand": p.brand,
                 "category": p.category,
                 "tags": p.tags,
-                "metadata": p.metadata.model_dump(exclude_none=True)
+                "metadata": metadata_dict
             }
             
             points.append(
