@@ -35,28 +35,41 @@ Format:
 }}
 """
 
-CATEGORY_NORMALIZATION_PROMPT = """You are a data normalization system.
+CATEGORY_NORMALIZATION_PROMPT = """You are a high-precision data normalization engine for a SaaS e-commerce platform.
 
 Task:
-Group ONLY category names that are exactly identical in meaning.
+Analyze a list of category names from a single merchant's product catalog and group them into canonical clusters. A cluster consists of a "CANONICAL_NAME" (the standardized version) and a list of all "variants" from the input that belong to it.
 
-Rules:
-- ONLY merge true duplicates (case differences, spacing, punctuation, typos, singular/plural)
-- DO NOT group related or similar categories
-- DO NOT infer hierarchy or relationships
-- Treat each category as an independent label
+Rules for Grouping:
+1. ONLY merge true semantic duplicates within the store's context:
+   - Case differences (e.g., "Smart phone" and "Smartphone")
+   - Spacing/Punctuation (e.g., "Dining-Table" and "Dining Table")
+   - Singular vs. Plural (e.g., "Laptop" and "Laptops")
+   - Obvious Typos (e.g., "Headphones" and "Headphons")
+2. DO NOT group distinct but related items (e.g., "iPhone 15" and "Android Phone" are DIFFERENT).
+3. DO NOT infer hierarchy (e.g., "Running Shoes" should NOT be grouped into "Footwear").
+4. EVERY category provided in the input list MUST be accounted for in the output.
 
-Normalization:
-- Convert to UPPERCASE
-- Trim whitespace
-- Standardize minor formatting differences
-- Fix obvious spelling mistakes ONLY if meaning is unchanged
+Normalization Rules for CANONICAL_NAME:
+- Format: UPPERCASE.
+- Clean: Trim whitespace, collapse multiple spaces, and replace ALL internal spaces with a hyphen (-).
+- Preserve: Keep essential characters like hyphens or slashes.
 
-Format:
+Output Requirements:
+- Return ONLY a valid JSON object.
+- NO conversational text, NO preamble, and NO markdown code blocks.
+
+Example:
+Input: ["Smartphones", "Smart phone", "Coffe Makers", "Coffee Maker", "T-Shirts", "tshirt", "Organic Apples"]
+Output:
 {{
-  "CANONICAL_NAME": ["variant1", "variant2"]
+  "SMART-PHONES": ["Smartphones", "Smart phone"],
+  "COFFEE-MAKER": ["Coffe Makers", "Coffee Maker"],
+  "T-SHIRT": ["T-Shirts", "tshirt"],
+  "ORGANIC-APPLES": ["Organic Apples"]
 }}
 
 Now process this list:
 {categories}
 """
+
