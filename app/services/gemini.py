@@ -73,10 +73,10 @@ class GeminiService:
     async def preprocess_search(self, query: str, available_categories: List[str]) -> Dict[str, Any]:
         """
         Uses Gemini to extract category and expand the search query.
-        Includes latency tracking and retry logic for 503/500 errors.
+        Returns a fallback for standard search if the API call fails.
         """
         if not self.api_key:
-            return {"category": None, "expanded_query": query, "latency_ms": 0.0}
+            return {"categories": [], "expanded_query": query, "latency_ms": 0.0}
 
         prompt = SEARCH_PREPROCESS_PROMPT.format(
             categories=json.dumps(available_categories),
@@ -89,57 +89,38 @@ class GeminiService:
         }
 
         start_time = time.time()
-        max_retries = 2
-        retry_delay = 1.0 # seconds
-
-        for attempt in range(max_retries + 1):
-            try:
-                url = f"{self.base_url}?key={self.api_key}"
-                response = await self.client.post(url, json=payload)
-                
-                # Handle 503/500 with retries
-                if response.status_code in [500, 502, 503, 504] and attempt < max_retries:
-                    logger.warning(f"Gemini API returned {response.status_code}, retrying in {retry_delay}s... (Attempt {attempt + 1})")
-                    await asyncio.sleep(retry_delay)
-                    retry_delay *= 2 # Exponential backoff
-                    continue
-                    
-                response.raise_for_status()
-                
-                data = response.json()
-                output_text = data["candidates"][0]["content"]["parts"][0]["text"]
-                
-                if "```json" in output_text:
-                    output_text = output_text.split("```json")[1].split("```")[0].strip()
-                elif "```" in output_text:
-                    output_text = output_text.split("```")[1].split("```")[0].strip()
-                
-                parsed = json.loads(output_text.strip())
-                latency_ms = (time.time() - start_time) * 1000
-                logger.info(f"GEMINI SEARCH PREPROCESS: Latency={latency_ms:.2f}ms")
-                
-                # Filter and validate extracted categories
-                extracted_cats = parsed.get("categories", [])
-                if not isinstance(extracted_cats, list):
-                    extracted_cats = [extracted_cats] if extracted_cats else []
-                
-                valid_cats = [cat for cat in extracted_cats if cat in available_categories]
-                print(parsed)
-                return {
-                    "categories": valid_cats,
-                    "expanded_query": parsed.get("expanded_query", query),
-                    "latency_ms": latency_ms
-                }
-            except Exception as e:
-                if attempt < max_retries:
-                    logger.warning(f"Gemini API error: {str(e)}, retrying...")
-                    await asyncio.sleep(retry_delay)
-                    retry_delay *= 2
-                    continue
-                
-                latency_ms = (time.time() - start_time) * 1000
-                logger.error(f"Gemini preprocess_search failed after {attempt + 1} attempts: {str(e)}")
-                return {"categories": [], "expanded_query": query, "latency_ms": latency_ms}
+        try:
+            url = f"{self.base_url}?key={self.api_key}"
+            response = await self.client.post(url, json=payload)
+            response.raise_for_status()
+            
+            data = response.json()
+            output_text = data["candidates"][0]["content"]["parts"][0]["text"]
+            
+            if "```json" in output_text:
+                output_text = output_text.split("```json")[1].split("```")[0].strip()
+            elif "```" in output_text:
+                output_text = output_text.split("```")[1].split("```")[0].strip()
+            
+            parsed = json.loads(output_text.strip())
+            latency_ms = (time.time() - start_time) * 1000
+            
+            # Filter and validate extracted categories
+            extracted_cats = parsed.get("categories", [])
+            if not isinstance(extracted_cats, list):
+                extracted_cats = [extracted_cats] if extracted_cats else []
+            
+            valid_cats = [cat for cat in extracted_cats if cat in available_categories]
+            logger.info(parsed)
+            return {
+                "categories": valid_cats,
+                "expanded_query": parsed.get("expanded_query", query),
+                "latency_ms": latency_ms
+            }
+        except Exception as e:
+            latency_ms = (time.time() - start_time) * 1000
+            logger.error(f"Gemini preprocess_search failed (falling back to standard search): {str(e)}")
+            return {"categories": [], "expanded_query": query, "latency_ms": latency_ms}
 
     async def close(self):
         await self.client.aclose()
