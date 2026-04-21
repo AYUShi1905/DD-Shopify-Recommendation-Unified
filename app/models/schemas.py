@@ -125,3 +125,11 @@ class CategoryNormalizationRequest(BaseModel):
 class CategoryNormalizationResponse(BaseModel):
     status: str
     normalized_groups: Dict[str, List[str]]
+
+class AttributeNormalizationRequest(BaseModel):
+    values: List[str]
+
+class AttributeNormalizationResponse(BaseModel):
+    status: str
+    attribute: str
+    normalized_groups: Dict[str, List[str]]

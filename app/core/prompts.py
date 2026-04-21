@@ -73,3 +73,88 @@ Now process this list:
 {categories}
 """
 
+COLOR_NORMALIZATION_PROMPT = """You are a high-precision color normalization engine.
+
+Task:
+Analyze a list of color values and group them into canonical clusters. 
+
+Rules:
+- Merge variations of the same color (e.g., "Navy Blue", "navy-blue", "NAVY").
+- DO NOT group different shades if they are distinct (e.g., "Light Blue" and "Dark Blue" are DIFFERENT).
+- Normalization: UPPERCASE and use hyphens for spaces (e.g., "NAVY-BLUE").
+
+Example:
+Input: ["navy blue", "NAVY", "Bright Red", "red", "Crimson"]
+Output:
+{{
+  "NAVY-BLUE": ["navy blue", "NAVY"],
+  "BRIGHT-RED": ["Bright Red"],
+  "RED": ["red", "Crimson"]
+}}
+
+Now process: {values}
+"""
+
+SIZE_NORMALIZATION_PROMPT = """You are a high-precision size normalization engine.
+
+Task:
+Group size values into canonical clusters (e.g., "S", "Small", "SML" -> "SMALL").
+
+Rules:
+- Merge abbreviations and full names.
+- Handle numeric sizes (e.g., "32", "32-inch").
+- Normalization: UPPERCASE and use hyphens (e.g., "EXTRA-LARGE").
+
+Example:
+Input: ["S", "Small", "L", "Large", "32", "32 inch"]
+Output:
+{{
+  "SMALL": ["S", "Small"],
+  "LARGE": ["L", "Large"],
+  "32": ["32", "32 inch"]
+}}
+
+Now process: {values}
+"""
+
+MATERIAL_NORMALIZATION_PROMPT = """You are a high-precision material normalization engine.
+
+Task:
+Group fabric and material types into canonical clusters.
+
+Rules:
+- Merge typos and variations (e.g., "Polyester", "Polyestr", "100% Cotton", "Cotton").
+- Normalization: UPPERCASE and use hyphens (e.g., "ORGANIC-COTTON").
+
+Example:
+Input: ["Cotton", "100% Cotton", "Polyestr", "Polyester"]
+Output:
+{{
+  "COTTON": ["Cotton", "100% Cotton"],
+  "POLYESTER": ["Polyestr", "Polyester"]
+}}
+
+Now process: {values}
+"""
+
+GENDER_NORMALIZATION_PROMPT = """You are a high-precision gender normalization engine.
+
+Task:
+Group gender labels into canonical clusters.
+
+Rules:
+- Merge common variations (e.g., "Men", "Male", "M").
+- Normalization: UPPERCASE.
+
+Example:
+Input: ["Men", "M", "Female", "F", "Unisex", "U"]
+Output:
+{{
+  "MALE": ["Men", "M"],
+  "FEMALE": ["Female", "F"],
+  "UNISEX": ["Unisex", "U"]
+}}
+
+Now process: {values}
+"""
+
