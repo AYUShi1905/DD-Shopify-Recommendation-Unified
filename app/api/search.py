@@ -35,9 +35,10 @@ async def semantic_search(request: Request, store_id: str, search_request: Searc
 async def semantic_search_v2(request: Request, store_id: str, search_request: SearchRequest):
     """
     AI-Enhanced Semantic Search (V2).
-    Uses Gemini for query expansion and category extraction before retrieval.
+    Uses Discovery Intelligence for query expansion and category extraction before retrieval.
     """
     try:
+        print(search_request)
         results = await product_discovery.smart_search_by_text(
             store_id=store_id,
             query_text=search_request.query_text,

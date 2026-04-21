@@ -60,22 +60,21 @@ class DiscoveryService(QdrantBaseService):
     ) -> List[Dict[str, Any]]:
         """
         Executes an AI-enhanced search:
-        1. Preprocesses query using Gemini (Expansion + Category Extraction).
+        1. Preprocesses query using AI (Expansion + Category Extraction).
         2. Merges filters.
         3. Executes search with expanded query and hard category filters.
         4. Fallbacks if no results found.
         """
         start_total = time.time()
-        
+
         # 1. AI Intelligence Layer (Expansion & Category Extraction)
         available_categories = store_schema.get_categories(store_id)
         ai_insight = await discovery_intelligence.preprocess_search(query_text, available_categories)
-        
+
         expanded_query = ai_insight.get("expanded_query", query_text)
         llm_categories = ai_insight.get("categories", [])
-        gemini_ms = ai_insight.get("latency_ms", 0.0)
-        
-        # 2. Merge Filters (User provided filters take priority)
+        intelligence_ms = ai_insight.get("latency_ms", 0.0)
+
         merged_filters = (filters or {}).copy()
         if llm_categories and "category" not in merged_filters:
             merged_filters["category"] = llm_categories
@@ -133,7 +132,7 @@ class DiscoveryService(QdrantBaseService):
         logger.info(
             f"SMART SEARCH V2 COMPLETE: Store={store_id}, "
             f"Total={total_ms:.2f}ms ["
-            f"Gemini={gemini_ms:.2f}ms, "
+            f"Intelligence={intelligence_ms:.2f}ms, "
             f"Embed={embed_ms:.2f}ms, "
             f"Qdrant={latencies.get('qdrant', 0.0):.2f}ms, "
             f"Rerank={latencies.get('rerank', 0.0):.2f}ms, "

@@ -64,11 +64,13 @@ class DiscoveryIntelligenceService:
         chain = prompt | self.model | JsonOutputParser()
 
         try:
+            # print(available_categories)
             parsed = await chain.ainvoke({
                 "categories": json.dumps(available_categories),
                 "query": query
             })
             
+            logger.info(f"extraction output : {parsed}")
             latency_ms = (time.time() - start_time) * 1000
             logger.info(f"INTELLIGENCE SEARCH PREPROCESS: Latency={latency_ms:.2f}ms")
 

@@ -19,7 +19,10 @@ Rules for Category Extraction:
 - If no categories are highly relevant, return an empty list [].
 
 Rules for Query Expansion:
-- The expanded query should include synonyms, visual descriptions, and use cases.
+- The expanded_query MUST be a natural, descriptive sentence (not a list of keywords).
+- It should describe the product as if writing a high-quality catalog description.
+- Include visual details (color, style), material, and the specific use case or "vibe".
+- Example: Instead of "red, shoes, running", write "High-performance red athletic running shoes with breathable mesh and cushioned soles for outdoor jogging."
 
 Output Requirements:
 - Output MUST be valid JSON.
