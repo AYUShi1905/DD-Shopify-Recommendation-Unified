@@ -5,7 +5,7 @@ from typing import List, Dict, Any, Optional
 from qdrant_client.http import models as q_models
 from services.qdrant_base import QdrantBaseService
 from services.embedding import embedding_service
-from services.gemini import gemini_service
+from services.intelligence import discovery_intelligence
 from services.store_schema import store_schema
 from services.reranker import reranker_service
 from utils.filters import translate_filters
@@ -67,12 +67,12 @@ class DiscoveryService(QdrantBaseService):
         """
         start_total = time.time()
         
-        # 1. LLM Layer (Expansion & Category Extraction)
+        # 1. AI Intelligence Layer (Expansion & Category Extraction)
         available_categories = store_schema.get_categories(store_id)
-        llm_insight = await gemini_service.preprocess_search(query_text, available_categories)
+        ai_insight = await discovery_intelligence.preprocess_search(query_text, available_categories)
         
-        expanded_query = llm_insight.get("expanded_query", query_text)
-        llm_categories = llm_insight.get("categories", [])
+        expanded_query = ai_insight.get("expanded_query", query_text)
+        llm_categories = ai_insight.get("categories", [])
         gemini_ms = llm_insight.get("latency_ms", 0.0)
         
         # 2. Merge Filters (User provided filters take priority)

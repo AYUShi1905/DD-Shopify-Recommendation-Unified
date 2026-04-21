@@ -8,3 +8,4 @@ slowapi
 numpy
 langchain
 langchain-google-genai
+langchain-groq

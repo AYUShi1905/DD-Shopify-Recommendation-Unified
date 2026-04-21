@@ -14,8 +14,12 @@ class Settings(BaseSettings):
     JINA_RERANKER_MODEL: str = "jina-reranker-v2-base-multilingual"
     
     # Gemini AI Configuration
-    GEMINI_API_KEY: str
+    GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-3.1-flash-lite-preview"
+    
+    # Groq AI Configuration
+    GROQ_API_KEY: Optional[str] = None
+    GROQ_MODEL: str = "llama-3.1-8b-instant"
     
     # Admin Configuration
     ADMIN_API_KEY: str  # Change in production
