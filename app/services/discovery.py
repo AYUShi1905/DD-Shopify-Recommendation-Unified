@@ -73,7 +73,7 @@ class DiscoveryService(QdrantBaseService):
         
         expanded_query = ai_insight.get("expanded_query", query_text)
         llm_categories = ai_insight.get("categories", [])
-        gemini_ms = llm_insight.get("latency_ms", 0.0)
+        gemini_ms = ai_insight.get("latency_ms", 0.0)
         
         # 2. Merge Filters (User provided filters take priority)
         merged_filters = (filters or {}).copy()
