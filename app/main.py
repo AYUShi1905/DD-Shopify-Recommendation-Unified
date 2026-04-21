@@ -9,6 +9,7 @@ from api.health import router as health_router
 from api.utils import router as utils_router
 from services.indexer import product_indexer
 from services.gemini import gemini_service
+from services.store_schema import store_schema
 from core.config import settings
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -32,6 +33,13 @@ async def lifespan(app: FastAPI):
     logger.info("SYSTEM STARTUP: Validating Qdrant Connection...")
     try:
         await product_indexer.ensure_collection()
+        
+        # Warm up the Store Schema cache
+        await store_schema.initialize_from_db(
+            qdrant_client=product_indexer.client,
+            collection_name=settings.COLLECTION_NAME
+        )
+        
         logger.info(f"SYSTEM READY: Shared collection '{settings.COLLECTION_NAME}' is active and optimized.")
     except Exception as e:
         logger.error(f"SYSTEM CRITICAL: Failed to initialize Qdrant at startup: {str(e)}")

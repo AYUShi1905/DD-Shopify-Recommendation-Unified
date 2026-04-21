@@ -5,6 +5,8 @@ from typing import List, Dict, Any, Optional
 from qdrant_client.http import models as q_models
 from services.qdrant_base import QdrantBaseService
 from services.embedding import embedding_service
+from services.gemini import gemini_service
+from services.store_schema import store_schema
 from services.reranker import reranker_service
 from utils.filters import translate_filters
 from utils.mmr import calculate_mmr
@@ -46,6 +48,71 @@ class DiscoveryService(QdrantBaseService):
             query_text=query_text if rerank else None,
             embed_ms=embed_ms
         )
+
+    async def smart_search_by_text(
+        self, 
+        store_id: str, 
+        query_text: str, 
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = 10,
+        diversity_penalty: float = 0.0,
+        rerank: bool = True
+    ) -> List[Dict[str, Any]]:
+        """
+        Executes an AI-enhanced search:
+        1. Preprocesses query using Gemini (Expansion + Category Extraction).
+        2. Merges filters.
+        3. Executes search with expanded query and hard category filters.
+        4. Fallbacks if no results found.
+        """
+        # 1. LLM Layer (Expansion & Category Extraction)
+        available_categories = store_schema.get_categories(store_id)
+        llm_insight = await gemini_service.preprocess_search(query_text, available_categories)
+        
+        expanded_query = llm_insight.get("expanded_query", query_text)
+        llm_categories = llm_insight.get("categories", [])
+        
+        # 2. Merge Filters (User provided filters take priority)
+        merged_filters = (filters or {}).copy()
+        if llm_categories and "category" not in merged_filters:
+            merged_filters["category"] = llm_categories
+            logger.info(f"SMART SEARCH: Applied category filters {llm_categories} for store {store_id}")
+
+        # 3. Internal Vectorization of Expanded Query
+        start_time = time.time()
+        query_vectors = await embedding_service.get_embeddings([expanded_query])
+        embed_ms = (time.time() - start_time) * 1000
+        query_vector = query_vectors[0]
+
+        # 4. Filter Translation
+        q_filter = translate_filters(store_id, merged_filters)
+
+        # 5. Search & Re-rank (Using original query_text for Reranker precision)
+        results = await self._execute_search_pipeline(
+            query_vector=query_vector,
+            q_filter=q_filter,
+            limit=limit,
+            diversity_penalty=diversity_penalty,
+            query_text=query_text if rerank else None,
+            embed_ms=embed_ms
+        )
+
+        # 6. Graceful Fallback (If smart search found nothing but we had LLM category filters)
+        if not results and llm_categories and "category" in merged_filters:
+            logger.info(f"SMART SEARCH: No results with categories {llm_categories}, falling back to wide search.")
+            # Remove the LLM category filter and try again
+            merged_filters.pop("category", None)
+            q_filter_fallback = translate_filters(store_id, merged_filters)
+            results = await self._execute_search_pipeline(
+                query_vector=query_vector,
+                q_filter=q_filter_fallback,
+                limit=limit,
+                diversity_penalty=diversity_penalty,
+                query_text=query_text if rerank else None,
+                embed_ms=embed_ms
+            )
+
+        return results
 
     async def search_by_similarity(
         self,

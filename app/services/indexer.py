@@ -5,6 +5,7 @@ from typing import List
 from qdrant_client.http import models as q_models
 from services.qdrant_base import QdrantBaseService
 from services.embedding import embedding_service
+from services.store_schema import store_schema
 from models.schemas import ProductUpsert
 from core.config import settings
 
@@ -93,15 +94,20 @@ class IndexerService(QdrantBaseService):
         start_total = time.time()
         logger.info(f"INGESTION PIPELINE: Store={store_id}, Count={len(products)}")
 
-        # 1. Extract Core Text for Vectorization
+        # 1. Extract Core Text for Vectorization & Update Store Schema
         texts = []
+        new_categories = []
         for p in products:
+            if p.category:
+                new_categories.append(p.category)
             tags_str = ", ".join(p.tags) if p.tags else ""
             texts.append(
                 f"Title: {p.title}. Brand: {p.brand or ''}. "
                 f"Category: {p.category or ''}. Description: {p.description or ''}. "
                 f"Tags: {tags_str}"
             )
+
+        store_schema.update_categories(store_id, new_categories)
 
         # 2. Generate Embeddings (Embedding latency is already logged in service)
         embeddings = await embedding_service.get_embeddings(texts)
