@@ -83,7 +83,6 @@ class DiscoveryIntelligenceService:
         """AI-Enhanced search preprocessing: Category Extraction + Query Expansion."""
         if not self.model:
             return {"categories": [], "expanded_query": query, "latency_ms": 0.0}
-
         start_time = time.time()
         prompt = PromptTemplate.from_template(SEARCH_PREPROCESS_PROMPT)
         chain = prompt | self.model | JsonOutputParser()
@@ -93,6 +92,8 @@ class DiscoveryIntelligenceService:
                 "categories": json.dumps(available_categories),
                 "query": query
             })
+            
+            logger.info(f"Extraction by LLM : {parsed}")
             latency_ms = (time.time() - start_time) * 1000
             
             extracted_cats = parsed.get("categories", [])
@@ -105,6 +106,7 @@ class DiscoveryIntelligenceService:
                 "expanded_query": parsed.get("expanded_query", query),
                 "latency_ms": latency_ms
             }
+            logger.info(f"LLM extraction: {parsed }")
         except Exception as e:
             logger.error(f"Search preprocessing failed: {str(e)}")
             return {"categories": [], "expanded_query": query, "latency_ms": 0.0}

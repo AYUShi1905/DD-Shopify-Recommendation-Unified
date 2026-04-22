@@ -38,7 +38,6 @@ async def semantic_search_v2(request: Request, store_id: str, search_request: Se
     Uses Discovery Intelligence for query expansion and category extraction before retrieval.
     """
     try:
-        print(search_request)
         results = await product_discovery.smart_search_by_text(
             store_id=store_id,
             query_text=search_request.query_text,

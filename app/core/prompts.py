@@ -1,38 +1,33 @@
 # app/core/prompts.py
 
-SEARCH_PREPROCESS_PROMPT = """You are an expert search engine optimizer for a SaaS e-commerce platform.
+SEARCH_PREPROCESS_PROMPT = """
+### SYSTEM INSTRUCTION
+You are a precision search optimizer for a SaaS e-commerce platform. Your primary rule is: NEVER invent a category. You may ONLY choose from the list of "AVAILABLE CATEGORIES" provided below.
 
-Task:
-1. Identify the most relevant categories from the available list that match the user's query intent.
-2. Expand the user's query into a descriptive version optimized for vector search.
-
-Available Categories for this Store:
+### AVAILABLE CATEGORIES
 {categories}
 
-User Query: "{query}"
+### USER QUERY
+"{query}"
 
-Rules for Category Extraction:
-- Return a LIST of categories.
-- ONLY include a category if it is a HIGH-CONFIDENCE match for the query.
-- Be minimal: If one category covers the intent, only provide one. 
-- Do NOT include tangentially related categories (e.g., if searching for "running shoes", do NOT include "socks" or "hats").
-- If no categories are highly relevant, return an empty list [].
+### TASK
+1. Identify the most relevant categories from the "AVAILABLE CATEGORIES" list.
+2. If no categories are a high-confidence match, return an empty list [].
+3. Expand the query into a descriptive, natural sentence for vector search (e.g., "High-performance red athletic running shoes with breathable mesh and cushioned soles").
 
-Rules for Query Expansion:
-- The expanded_query MUST be a natural, descriptive sentence (not a list of keywords).
-- It should describe the product as if writing a high-quality catalog description.
-- Include visual details (color, style), material, and the specific use case or "vibe".
-- Example: Instead of "red, shoes, running", write "High-performance red athletic running shoes with breathable mesh and cushioned soles for outdoor jogging."
+### CONSTRAINTS
+- STRICT: Only return categories found in the provided list.
+- DO NOT include tangentially related items (e.g., if searching for "running shoes", do NOT include "socks").
+- The output MUST be a valid JSON object.
+- DO NOT include any preamble, explanation, or markdown code blocks.
 
-Output Requirements:
-- Output MUST be valid JSON.
-- Do NOT include any explanation or code blocks.
-
-Format:
+### OUTPUT FORMAT
 {{
-  "categories": ["cat1", "cat2"],
-  "expanded_query": "highly descriptive expansion"
+  "categories": [],
+  "expanded_query": ""
 }}
+
+### RESPONSE
 """
 
 CATEGORY_NORMALIZATION_PROMPT = """You are a high-precision data normalization engine for a SaaS e-commerce platform.
