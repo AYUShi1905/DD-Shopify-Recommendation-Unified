@@ -133,3 +133,16 @@ class AttributeNormalizationResponse(BaseModel):
     status: str
     attribute: str
     normalized_groups: Dict[str, List[str]]
+
+class BulkAttributeNormalizationRequest(BaseModel):
+    color: Optional[List[str]] = Field(default_factory=list)
+    size: Optional[List[str]] = Field(default_factory=list)
+    material: Optional[List[str]] = Field(default_factory=list)
+    gender: Optional[List[str]] = Field(default_factory=list)
+
+class BulkAttributeNormalizationResponse(BaseModel):
+    status: str
+    color: Optional[Dict[str, List[str]]] = None
+    size: Optional[Dict[str, List[str]]] = None
+    material: Optional[Dict[str, List[str]]] = None
+    gender: Optional[Dict[str, List[str]]] = None
