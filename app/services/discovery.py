@@ -10,7 +10,7 @@ from services.store_schema import store_schema
 from services.reranker import reranker_service
 from services.meilisearch_base import MeilisearchBaseService
 from meilisearch_python_sdk.models.search import Hybrid
-from utils.filters import translate_filters
+from utils.filters import translate_filters, translate_filters_meili
 from utils.mmr import calculate_mmr
 from core.config import settings
 
@@ -110,22 +110,12 @@ class DiscoveryService(QdrantBaseService):
         start_search = time.time()
         
         # 1. Format Filter (Meilisearch syntax)
-        meili_filters = [f"store_id = '{store_id}'"]
-        if filters:
-            for k, v in filters.items():
-                indexed_key = k if k in ["brand", "category", "tags"] else f"metadata.{k}"
-                if isinstance(v, str):
-                    meili_filters.append(f"{indexed_key} = '{v}'")
-                elif isinstance(v, list):
-                    vals = ", ".join([f"'{val}'" for val in v])
-                    meili_filters.append(f"{indexed_key} IN [{vals}]")
-                elif isinstance(v, bool):
-                    meili_filters.append(f"{indexed_key} = {str(v).lower()}")
+        meili_filter_str = translate_filters_meili(store_id, filters)
 
         # 2. Hybrid Search Call
         index = self.meili.client.index(self.meili.index_name)
         search_params = {
-            "filter": " AND ".join(meili_filters),
+            "filter": meili_filter_str,
             "limit": 50 if (rerank or diversity_penalty > 0) else limit,
         }
         
