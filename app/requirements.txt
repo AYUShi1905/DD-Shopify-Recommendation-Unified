@@ -9,3 +9,4 @@ numpy
 langchain
 langchain-google-genai
 langchain-groq
+meilisearch-python-sdk

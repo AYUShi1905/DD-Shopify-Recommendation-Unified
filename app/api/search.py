@@ -51,6 +51,28 @@ async def semantic_search_v2(request: Request, store_id: str, search_request: Se
         logger.error(f"Smart Search V2 failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="AI-enhanced search failed.")
 
+@router.post("/v3/{store_id}", response_model=SearchResponse)
+@limiter.limit(settings.RATE_LIMIT_STOREFRONT, key_func=get_store_only_key)
+async def hybrid_search_v3(request: Request, store_id: str, search_request: SearchRequest):
+    """
+    New v3 Hybrid Search Entry Point (Meilisearch).
+    Supports semantic_ratio for balancing keyword and vector results.
+    """
+    try:
+        results = await product_discovery.search_hybrid(
+            store_id=store_id,
+            query_text=search_request.query_text,
+            filters=search_request.filters,
+            limit=search_request.limit,
+            diversity_penalty=search_request.diversity_penalty,
+            semantic_ratio=search_request.semantic_ratio,
+            rerank=search_request.rerank
+        )
+        return SearchResponse(status="success", results=results)
+    except Exception as e:
+        logger.error(f"V3 Search API failed for store {store_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail="Hybrid search operation failed.")
+
 @router.post("/{store_id}/similar/{product_id}", response_model=SearchResponse)
 @limiter.limit(settings.RATE_LIMIT_STOREFRONT, key_func=get_store_only_key)
 async def similar_products(request: Request, store_id: str, product_id: str, similar_request: SimilarRequest):

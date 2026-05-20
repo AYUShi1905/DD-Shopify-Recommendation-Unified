@@ -47,17 +47,20 @@ class SearchRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
+    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
     rerank: bool = True
 
 class SimilarRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
+    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
 
 class ComplementaryRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
+    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
 
 class RecommendRequest(BaseModel):
     viewed_ids: Optional[List[str]] = Field(default_factory=list)

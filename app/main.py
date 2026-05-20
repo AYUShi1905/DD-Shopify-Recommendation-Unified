@@ -10,6 +10,7 @@ from api.utils import router as utils_router
 from services.indexer import product_indexer
 from services.intelligence import discovery_intelligence
 from services.store_schema import store_schema
+from services.meilisearch_base import MeilisearchBaseService
 from core.config import settings
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -22,34 +23,42 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+# Silence verbose third-party logs
 logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING) # specifically silencing 'httpx2' as seen in logs
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # STARTUP: Pre-initialize Qdrant Collection and Indexes
-    logger.info("SYSTEM STARTUP: Validating Qdrant Connection...")
+    # STARTUP: Pre-initialize Qdrant & Meilisearch
+    logger.info("SYSTEM STARTUP: Validating Database Connections...")
+    meili_service = MeilisearchBaseService()
     try:
+        # 1. Initialize Qdrant
         await product_indexer.ensure_collection()
         
-        # Warm up the Store Schema cache
+        # 2. Initialize Meilisearch
+        await meili_service.ensure_index()
+        
+        # 3. Warm up the Store Schema cache
         await store_schema.initialize_from_db(
             qdrant_client=product_indexer.client,
             collection_name=settings.COLLECTION_NAME
         )
         
-        logger.info(f"SYSTEM READY: Shared collection '{settings.COLLECTION_NAME}' is active and optimized.")
+        logger.info(f"SYSTEM READY: Shared indexes for '{settings.COLLECTION_NAME}' are active and optimized.")
     except Exception as e:
-        logger.error(f"SYSTEM CRITICAL: Failed to initialize Qdrant at startup: {str(e)}")
+        logger.error(f"SYSTEM CRITICAL: Failed to initialize databases at startup: {str(e)}")
     
     yield
     
-    # SHUTDOWN: Clean up resources if needed
+    # SHUTDOWN: Clean up resources
     logger.info("SYSTEM SHUTDOWN: Closing connections...")
     await product_indexer.close()
     await discovery_intelligence.close()
+    await meili_service.close()
 
 app = FastAPI(
     title="Unified Shopify Recommendation Engine",

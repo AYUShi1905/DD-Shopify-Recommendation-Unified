@@ -8,6 +8,8 @@ from services.embedding import embedding_service
 from services.intelligence import discovery_intelligence
 from services.store_schema import store_schema
 from services.reranker import reranker_service
+from services.meilisearch_base import MeilisearchBaseService
+from meilisearch_python_sdk.models.search import Hybrid
 from utils.filters import translate_filters
 from utils.mmr import calculate_mmr
 from core.config import settings
@@ -17,8 +19,11 @@ logger = logging.getLogger(__name__)
 class DiscoveryService(QdrantBaseService):
     """
     Handles all read-based discovery: Semantic Search, Similarity, and Complementary.
-    Enforces variety and diversity re-ranking (MMR).
+    Uses Meilisearch for Hybrid Search and Qdrant for Recommendations/Similarity.
     """
+    def __init__(self):
+        super().__init__()
+        self.meili = MeilisearchBaseService()
 
     async def search_by_text(
         self, 
@@ -29,7 +34,7 @@ class DiscoveryService(QdrantBaseService):
         diversity_penalty: float = 0.0,
         rerank: bool = True
     ) -> List[Dict[str, Any]]:
-        """Executes semantic search from a text query."""
+        """Executes semantic search via Qdrant (Original)."""
         # 1. Internal Vectorization (Track Latency)
         start_time = time.time()
         query_vectors = await embedding_service.get_embeddings([query_text])
@@ -49,6 +54,137 @@ class DiscoveryService(QdrantBaseService):
             embed_ms=embed_ms
         )
 
+    async def search_hybrid(
+        self, 
+        store_id: str, 
+        query_text: str, 
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = 10,
+        diversity_penalty: float = 0.0,
+        semantic_ratio: float = 0.5,
+        rerank: bool = True
+    ) -> List[Dict[str, Any]]:
+        """Executes hybrid search via Meilisearch (V2)."""
+        start_total = time.time()
+        
+        query_vector = None
+        embed_ms = 0.0
+
+        # 1. Internal Vectorization (Only if semantic search is requested)
+        if semantic_ratio > 0:
+            start_embed = time.time()
+            query_vectors = await embedding_service.get_embeddings([query_text])
+            embed_ms = (time.time() - start_embed) * 1000
+            query_vector = query_vectors[0]
+
+        # 2. Execute Search via Meilisearch
+        results = await self._execute_meili_search(
+            store_id=store_id,
+            query_text=query_text,
+            query_vector=query_vector,
+            filters=filters,
+            limit=limit,
+            semantic_ratio=semantic_ratio,
+            diversity_penalty=diversity_penalty,
+            rerank=rerank,
+            embed_ms=embed_ms
+        )
+
+        total_ms = (time.time() - start_total) * 1000
+        logger.info(f"HYBRID SEARCH COMPLETED (V2): Store={store_id}, Total={total_ms:.2f}ms")
+        return results
+
+    async def _execute_meili_search(
+        self,
+        store_id: str,
+        query_text: str,
+        query_vector: List[float],
+        filters: Optional[Dict[str, Any]],
+        limit: int,
+        semantic_ratio: float,
+        diversity_penalty: float,
+        rerank: bool,
+        embed_ms: float
+    ) -> List[Dict[str, Any]]:
+        """Internal pipeline for Meilisearch Hybrid Search + Reranking + MMR."""
+        start_search = time.time()
+        
+        # 1. Format Filter (Meilisearch syntax)
+        meili_filters = [f"store_id = '{store_id}'"]
+        if filters:
+            for k, v in filters.items():
+                indexed_key = k if k in ["brand", "category", "tags"] else f"metadata.{k}"
+                if isinstance(v, str):
+                    meili_filters.append(f"{indexed_key} = '{v}'")
+                elif isinstance(v, list):
+                    vals = ", ".join([f"'{val}'" for val in v])
+                    meili_filters.append(f"{indexed_key} IN [{vals}]")
+                elif isinstance(v, bool):
+                    meili_filters.append(f"{indexed_key} = {str(v).lower()}")
+
+        # 2. Hybrid Search Call
+        index = self.meili.client.index(self.meili.index_name)
+        search_params = {
+            "filter": " AND ".join(meili_filters),
+            "limit": 50 if (rerank or diversity_penalty > 0) else limit,
+        }
+        
+        # Add vector/hybrid params only if we have a vector
+        if query_vector:
+            search_params["vector"] = query_vector
+            search_params["hybrid"] = Hybrid(
+                semantic_ratio=semantic_ratio,
+                embedder="default"
+            )
+        
+        # Ensure we retrieve vectors if MMR diversity is requested
+        if diversity_penalty > 0:
+            search_params["retrieve_vectors"] = True
+
+        search_results = await index.search(query_text, **search_params)
+
+        hits = search_results.hits
+        search_ms = (time.time() - start_search) * 1000
+
+        # 3. Neural Reranking (Stage 2)
+        rerank_ms = 0.0
+        if rerank and hits:
+            start_rerank = time.time()
+            try:
+                documents = [
+                    f"Title: {h.get('title', '')}. "
+                    f"Brand: {h.get('brand', '')}. "
+                    f"Category: {h.get('category', '')}. "
+                    f"Description: {h.get('description', '')}."
+                    for h in hits
+                ]
+                rerank_top_n = max(20, limit * 5) if diversity_penalty > 0 else max(20, limit)
+                reranked_indices = await reranker_service.rerank(query_text, documents, top_n=rerank_top_n)
+                hits = [hits[i] for i in reranked_indices]
+            except Exception as e:
+                logger.error(f"Reranker failed: {e}")
+            rerank_ms = (time.time() - start_rerank) * 1000
+
+        # 4. Diversity (MMR)
+        mmr_ms = 0.0
+        if diversity_penalty > 0 and hits:
+            start_mmr = time.time()
+            candidate_vectors = [h["_vectors"]["default"] for h in hits]
+            diverse_results = calculate_mmr(
+                candidate_ids=[h.get("product_id") for h in hits],
+                candidate_vectors=candidate_vectors,
+                candidate_scores=[0.0] * len(hits),
+                limit=limit,
+                diversity_penalty=diversity_penalty
+            )
+            mmr_ms = (time.time() - start_mmr) * 1000
+            
+            logger.info(f"SEARCH LATENCIES: Embed={embed_ms:.2f}ms, Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms, MMR={mmr_ms:.2f}ms")
+            return [{"product_id": pid, "score": score} for pid, score in diverse_results]
+
+        logger.info(f"SEARCH LATENCIES: Embed={embed_ms:.2f}ms, Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms")
+        return [{"product_id": h.get("product_id"), "score": 0.0} for h in hits][:limit]
+
     async def smart_search_by_text(
         self, 
         store_id: str, 
@@ -59,15 +195,11 @@ class DiscoveryService(QdrantBaseService):
         rerank: bool = True
     ) -> List[Dict[str, Any]]:
         """
-        Executes an AI-enhanced search:
-        1. Preprocesses query using AI (Expansion + Category Extraction).
-        2. Merges filters.
-        3. Executes search with expanded query and hard category filters.
-        4. Fallbacks if no results found.
+        Executes an AI-enhanced search via Qdrant (Original Logic).
         """
         start_total = time.time()
 
-        # 1. AI Intelligence Layer (Expansion & Category Extraction)
+        # 1. AI Intelligence Layer
         available_categories = store_schema.get_categories(store_id)
         ai_insight = await discovery_intelligence.preprocess_search(query_text, available_categories)
 
@@ -101,7 +233,7 @@ class DiscoveryService(QdrantBaseService):
             latency_collector=latencies
         )
 
-        # 6. Graceful Fallback (If smart search found nothing but we had LLM category filters)
+        # 6. Graceful Fallback
         fallback_ms = 0.0
         if not results and llm_categories and "category" in merged_filters:
             start_fallback = time.time()
@@ -115,31 +247,14 @@ class DiscoveryService(QdrantBaseService):
                 limit=limit,
                 diversity_penalty=diversity_penalty,
                 query_text=query_text if rerank else None,
-                embed_ms=0, # Embedding already done
+                embed_ms=0,
                 silent=True,
                 latency_collector=fallback_latencies
             )
             fallback_ms = (time.time() - start_fallback) * 1000
-            
-            # Combine latencies for fallback
-            latencies["qdrant"] += fallback_latencies.get("qdrant", 0.0)
-            latencies["rerank"] += fallback_latencies.get("rerank", 0.0)
-            latencies["mmr"] += fallback_latencies.get("mmr", 0.0)
 
         total_ms = (time.time() - start_total) * 1000
-        
-        # SINGLE CONSOLIDATED LATENCY LOG
-        logger.info(
-            f"SMART SEARCH V2 COMPLETE: Store={store_id}, "
-            f"Total={total_ms:.2f}ms ["
-            f"Intelligence={intelligence_ms:.2f}ms, "
-            f"Embed={embed_ms:.2f}ms, "
-            f"Qdrant={latencies.get('qdrant', 0.0):.2f}ms, "
-            f"Rerank={latencies.get('rerank', 0.0):.2f}ms, "
-            f"MMR={latencies.get('mmr', 0.0):.2f}ms, "
-            f"Fallback={fallback_ms:.2f}ms]"
-        )
-
+        logger.info(f"SMART SEARCH V2 COMPLETE: Store={store_id}, Total={total_ms:.2f}ms")
         return results
 
     async def search_by_similarity(

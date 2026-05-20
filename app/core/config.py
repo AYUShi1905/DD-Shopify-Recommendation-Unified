@@ -7,6 +7,10 @@ class Settings(BaseSettings):
     QDRANT_API_KEY: Optional[str] = None
     COLLECTION_NAME: str = "Shopify-recommendation-unified"
     
+    # Meilisearch Configuration
+    MEILI_URL: str = "http://localhost:7700"
+    MEILI_API_KEY: Optional[str] = None
+    
     # Jina AI Configuration
     JINA_API_KEY: Optional[str] = None
     JINA_EMBEDDING_URL: str = "https://api.jina.ai/v1/embeddings"

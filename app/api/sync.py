@@ -18,8 +18,7 @@ async def verify_admin(x_admin_token: str):
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
 async def sync_products(request: Request, store_id: str, products: List[ProductUpsert]):
     """
-    Standardized Ingestion Entry Point.
-    Offloads logic to product_indexer.ingest_products.
+    Standardized Ingestion Entry Point (Legacy).
     """
     try:
         count = await product_indexer.ingest_products(store_id, products)
@@ -31,6 +30,24 @@ async def sync_products(request: Request, store_id: str, products: List[ProductU
     except Exception as e:
         logger.error(f"Sync API failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Data synchronization failed.")
+
+@router.post("/v2/sync/{store_id}", response_model=SyncResponse)
+@limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
+async def sync_products_v2(request: Request, store_id: str, products: List[ProductUpsert]):
+    """
+    New v2 Ingestion Entry Point.
+    Uses Dual-Write with Meilisearch and Qdrant.
+    """
+    try:
+        count = await product_indexer.ingest_products_v2(store_id, products)
+        return SyncResponse(
+            status="success", 
+            message=f"Successfully synced {count} products (v2 Dual-Write)", 
+            count=count
+        )
+    except Exception as e:
+        logger.error(f"Sync API V2 failed for store {store_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{store_id}/products/{product_id}", response_model=SyncResponse)
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
