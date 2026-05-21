@@ -18,8 +18,8 @@ class RecommenderService(QdrantBaseService):
         self,
         store_id: str,
         viewed_ids: List[str] = None,
-        cart_ids: List[str] = None,
-        purchase_ids: List[str] = None,
+        added_to_cart_ids: List[str] = None,
+        purchased_ids: List[str] = None,
         filters: Optional[Dict[str, Any]] = None,
         limit: int = 10,
         diversity_penalty: float = 0.0
@@ -29,7 +29,7 @@ class RecommenderService(QdrantBaseService):
         """
         start_total = time.time()
         # 1. Deduplicate & Validate IDs (internal lookup)
-        all_pids = list(set((viewed_ids or []) + (cart_ids or []) + (purchase_ids or [])))
+        all_pids = list(set((viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])))
         if not all_pids:
             return []
 
@@ -39,7 +39,7 @@ class RecommenderService(QdrantBaseService):
             return []
 
         existing_internal_ids = {str(p.id) for p in existing_points}
-        
+
         # Mapping for easy lookup
         id_to_internal = {
             pid: str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{store_id}_{pid}")) 
@@ -48,7 +48,7 @@ class RecommenderService(QdrantBaseService):
 
         # 3. Build Weighted Positive IDs list for Qdrant Recommend API
         positive_ids = []
-        
+
         def add_weighted_ids(pids, weight):
             if not pids: return
             for pid in pids:
@@ -57,8 +57,8 @@ class RecommenderService(QdrantBaseService):
                     positive_ids.extend([internal_id] * int(weight))
 
         add_weighted_ids(viewed_ids, settings.WEIGHT_VIEW)
-        add_weighted_ids(cart_ids, settings.WEIGHT_CART)
-        add_weighted_ids(purchase_ids, settings.WEIGHT_PURCHASE)
+        add_weighted_ids(added_to_cart_ids, settings.WEIGHT_CART)
+        add_weighted_ids(purchased_ids, settings.WEIGHT_PURCHASE)
 
         if not positive_ids:
             return []

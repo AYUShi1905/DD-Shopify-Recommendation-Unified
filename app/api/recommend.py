@@ -20,8 +20,8 @@ async def get_personalized_recommendations(request: Request, store_id: str, reco
         results = await product_recommender.get_personalized_recommendations(
             store_id=store_id,
             viewed_ids=recommend_request.viewed_ids,
-            cart_ids=recommend_request.added_to_cart_ids,
-            purchase_ids=recommend_request.purchased_ids,
+            added_to_cart_ids=recommend_request.added_to_cart_ids,
+            purchased_ids=recommend_request.purchased_ids,
             filters=recommend_request.filters,
             limit=recommend_request.limit,
             diversity_penalty=recommend_request.diversity_penalty

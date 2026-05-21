@@ -60,76 +60,77 @@ class DiscoveryService(QdrantBaseService):
         query_text: str, 
         filters: Optional[Dict[str, Any]] = None,
         limit: int = 10,
-        diversity_penalty: float = 0.0,
-        semantic_ratio: float = 0.5,
-        rerank: bool = True
+        rerank: bool = True,
+        viewed_ids: List[str] = None,
+        added_to_cart_ids: List[str] = None,
+        purchased_ids: List[str] = None
     ) -> List[Dict[str, Any]]:
-        """Executes hybrid search via Meilisearch (V2)."""
+        """
+        Executes Vectorless Personalized Search via Meilisearch.
+        Uses user history to build a profile string for re-ranking.
+        """
         start_total = time.time()
         
-        query_vector = None
-        embed_ms = 0.0
-
-        # 1. Internal Vectorization (Only if semantic search is requested)
-        if semantic_ratio > 0:
-            start_embed = time.time()
-            query_vectors = await embedding_service.get_embeddings([query_text])
-            embed_ms = (time.time() - start_embed) * 1000
-            query_vector = query_vectors[0]
+        # 1. Build Personalization Context (Vectorless)
+        personalization_context = None
+        if viewed_ids or added_to_cart_ids or purchased_ids:
+            from utils.personalization import build_shopper_profile
+            
+            # Fetch product details for history items
+            all_history_ids = list(set((viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])))
+            history_hits = await self.meili.get_documents_by_ids(all_history_ids)
+            
+            # Map hits back to their original groups
+            hit_map = {h.get("product_id"): h for h in history_hits}
+            v_hits = [hit_map[pid] for pid in (viewed_ids or []) if pid in hit_map]
+            c_hits = [hit_map[pid] for pid in (added_to_cart_ids or []) if pid in hit_map]
+            p_hits = [hit_map[pid] for pid in (purchased_ids or []) if pid in hit_map]
+            
+            personalization_context = build_shopper_profile(p_hits, c_hits, v_hits)
+            if personalization_context:
+                logger.info(f"Generated Personalization Context: {personalization_context}")
 
         # 2. Execute Search via Meilisearch
         results = await self._execute_meili_search(
             store_id=store_id,
             query_text=query_text,
-            query_vector=query_vector,
             filters=filters,
             limit=limit,
-            semantic_ratio=semantic_ratio,
-            diversity_penalty=diversity_penalty,
             rerank=rerank,
-            embed_ms=embed_ms
+            personalization_context=personalization_context
         )
 
         total_ms = (time.time() - start_total) * 1000
-        logger.info(f"HYBRID SEARCH COMPLETED (V2): Store={store_id}, Total={total_ms:.2f}ms")
+        logger.info(f"V3 SEARCH COMPLETED (Vectorless): Store={store_id}, Total={total_ms:.2f}ms")
         return results
 
     async def _execute_meili_search(
         self,
         store_id: str,
         query_text: str,
-        query_vector: List[float],
         filters: Optional[Dict[str, Any]],
         limit: int,
-        semantic_ratio: float,
-        diversity_penalty: float,
         rerank: bool,
-        embed_ms: float
+        personalization_context: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Internal pipeline for Meilisearch Hybrid Search + Reranking + MMR."""
+        """Internal pipeline for Meilisearch Search + Vectorless Personalization + Reranking."""
         start_search = time.time()
         
         # 1. Format Filter (Meilisearch syntax)
         meili_filter_str = translate_filters_meili(store_id, filters)
 
-        # 2. Hybrid Search Call
+        # 2. Search Call
         index = self.meili.client.index(self.meili.index_name)
         search_params = {
             "filter": meili_filter_str,
-            "limit": 50 if (rerank or diversity_penalty > 0) else limit,
+            "limit": 50 if rerank else limit,
         }
         
-        # Add vector/hybrid params only if we have a vector
-        if query_vector:
-            search_params["vector"] = query_vector
-            search_params["hybrid"] = Hybrid(
-                semantic_ratio=semantic_ratio,
-                embedder="default"
-            )
-        
-        # Ensure we retrieve vectors if MMR diversity is requested
-        if diversity_penalty > 0:
-            search_params["retrieve_vectors"] = True
+        # Add vectorless personalization context if available
+        if personalization_context:
+            search_params["personalize"] = {
+                "userContext": personalization_context
+            }
 
         search_results = await index.search(query_text, **search_params)
 
@@ -148,31 +149,14 @@ class DiscoveryService(QdrantBaseService):
                     f"Description: {h.get('description', '')}."
                     for h in hits
                 ]
-                rerank_top_n = max(20, limit * 5) if diversity_penalty > 0 else max(20, limit)
+                rerank_top_n = max(20, limit)
                 reranked_indices = await reranker_service.rerank(query_text, documents, top_n=rerank_top_n)
                 hits = [hits[i] for i in reranked_indices]
             except Exception as e:
                 logger.error(f"Reranker failed: {e}")
             rerank_ms = (time.time() - start_rerank) * 1000
 
-        # 4. Diversity (MMR)
-        mmr_ms = 0.0
-        if diversity_penalty > 0 and hits:
-            start_mmr = time.time()
-            candidate_vectors = [h["_vectors"]["default"] for h in hits]
-            diverse_results = calculate_mmr(
-                candidate_ids=[h.get("product_id") for h in hits],
-                candidate_vectors=candidate_vectors,
-                candidate_scores=[0.0] * len(hits),
-                limit=limit,
-                diversity_penalty=diversity_penalty
-            )
-            mmr_ms = (time.time() - start_mmr) * 1000
-            
-            logger.info(f"SEARCH LATENCIES: Embed={embed_ms:.2f}ms, Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms, MMR={mmr_ms:.2f}ms")
-            return [{"product_id": pid, "score": score} for pid, score in diverse_results]
-
-        logger.info(f"SEARCH LATENCIES: Embed={embed_ms:.2f}ms, Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms")
+        logger.info(f"SEARCH LATENCIES: Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms")
         return [{"product_id": h.get("product_id"), "score": 0.0} for h in hits][:limit]
 
     async def smart_search_by_text(
