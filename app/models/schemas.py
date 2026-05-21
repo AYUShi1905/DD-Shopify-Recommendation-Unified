@@ -55,6 +55,7 @@ class SearchV3Request(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     rerank: bool = True
+    personalize: bool = True # Toggle for vectorless personalization
     # Personalization History (Vectorless - V3 Only)
     viewed_ids: Optional[List[str]] = Field(default_factory=list)
     added_to_cart_ids: Optional[List[str]] = Field(default_factory=list)

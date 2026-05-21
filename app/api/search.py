@@ -65,6 +65,7 @@ async def hybrid_search_v3(request: Request, store_id: str, search_request: Sear
             filters=search_request.filters,
             limit=search_request.limit,
             rerank=search_request.rerank,
+            personalize=search_request.personalize,
             viewed_ids=search_request.viewed_ids,
             added_to_cart_ids=search_request.added_to_cart_ids,
             purchased_ids=search_request.purchased_ids

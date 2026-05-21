@@ -61,19 +61,20 @@ class DiscoveryService(QdrantBaseService):
         filters: Optional[Dict[str, Any]] = None,
         limit: int = 10,
         rerank: bool = True,
+        personalize: bool = True,
         viewed_ids: List[str] = None,
         added_to_cart_ids: List[str] = None,
         purchased_ids: List[str] = None
     ) -> List[Dict[str, Any]]:
         """
         Executes Vectorless Personalized Search via Meilisearch.
-        Uses user history to build a profile string for re-ranking.
+        Uses user history to build a profile string for re-ranking if personalize=True.
         """
         start_total = time.time()
         
         # 1. Build Personalization Context (Vectorless)
         personalization_context = None
-        if viewed_ids or added_to_cart_ids or purchased_ids:
+        if personalize and (viewed_ids or added_to_cart_ids or purchased_ids):
             from utils.personalization import build_shopper_profile
             
             # Fetch product details for history items
