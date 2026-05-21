@@ -68,14 +68,16 @@ class DiscoveryService(QdrantBaseService):
     ) -> List[Dict[str, Any]]:
         """
         Executes Vectorless Personalized Search via Meilisearch.
-        Uses user history to build a profile string for re-ranking if personalize=True.
+        Uses Brand Boosting in Stage 1 and Profile-based Reranking in Stage 2.
         """
         start_total = time.time()
         
-        # 1. Build Personalization Context (Vectorless)
+        # 1. Gather Personalization Data
+        boost_query = query_text
         personalization_context = None
+        
         if personalize and (viewed_ids or added_to_cart_ids or purchased_ids):
-            from utils.personalization import build_shopper_profile
+            from utils.personalization import get_shopper_boost_terms, build_shopper_profile
             
             # Fetch product details for history items
             all_history_ids = list(set((viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])))
@@ -87,22 +89,28 @@ class DiscoveryService(QdrantBaseService):
             c_hits = [hit_map[pid] for pid in (added_to_cart_ids or []) if pid in hit_map]
             p_hits = [hit_map[pid] for pid in (purchased_ids or []) if pid in hit_map]
             
+            # Stage 1 Boost: Brands only (Safe)
+            boost_terms = get_shopper_boost_terms(p_hits, c_hits, v_hits)
+            if boost_terms:
+                boost_query = f"{query_text} {' '.join(boost_terms)}"
+                logger.info(f"Applying Brand Boost: Original='{query_text}', Boosted='{boost_query}'")
+            
+            # Stage 2 Context: Full Profile (Intelligent)
             personalization_context = build_shopper_profile(p_hits, c_hits, v_hits)
-            if personalization_context:
-                logger.info(f"Generated Personalization Context: {personalization_context}")
 
         # 2. Execute Search via Meilisearch
         results = await self._execute_meili_search(
             store_id=store_id,
-            query_text=query_text,
+            query_text=boost_query,
             filters=filters,
             limit=limit,
             rerank=rerank,
-            personalization_context=personalization_context
+            personalization_context=personalization_context,
+            original_query=query_text # Pass original query for better reranking
         )
 
         total_ms = (time.time() - start_total) * 1000
-        logger.info(f"V3 SEARCH COMPLETED (Vectorless): Store={store_id}, Total={total_ms:.2f}ms")
+        logger.info(f"V3 SEARCH COMPLETED: Store={store_id}, Total={total_ms:.2f}ms")
         return results
 
     async def _execute_meili_search(
@@ -112,29 +120,23 @@ class DiscoveryService(QdrantBaseService):
         filters: Optional[Dict[str, Any]],
         limit: int,
         rerank: bool,
-        personalization_context: Optional[str] = None
+        personalization_context: Optional[str] = None,
+        original_query: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Internal pipeline for Meilisearch Search + Vectorless Personalization + Reranking."""
+        """Internal pipeline for Meilisearch Search + Reranking."""
         start_search = time.time()
         
         # 1. Format Filter (Meilisearch syntax)
         meili_filter_str = translate_filters_meili(store_id, filters)
 
-        # 2. Search Call
+        # 2. Search Call (Standard SDK)
         index = self.meili.client.index(self.meili.index_name)
-        search_params = {
-            "filter": meili_filter_str,
-            "limit": 50 if rerank else limit,
-        }
-        
-        # Add vectorless personalization context if available
-        if personalization_context:
-            search_params["personalize"] = {
-                "userContext": personalization_context
-            }
-
-        search_results = await index.search(query_text, **search_params)
-
+        logger.info(f"MEILISEARCH EXECUTION: Query='{query_text}', Filters='{meili_filter_str}'")
+        search_results = await index.search(
+            query_text, 
+            filter=meili_filter_str, 
+            limit=50 if (rerank or personalization_context) else limit
+        )
         hits = search_results.hits
         search_ms = (time.time() - start_search) * 1000
 
@@ -143,6 +145,16 @@ class DiscoveryService(QdrantBaseService):
         if rerank and hits:
             start_rerank = time.time()
             try:
+                # Use the original clean query for the reranker, combined with the profile
+                target_query = original_query or query_text
+                if personalization_context:
+                    # We blend the profile into the reranker to influence the outcome
+                    rerank_query = f"Query: {target_query}. User Profile: {personalization_context}"
+                else:
+                    rerank_query = target_query
+                
+                logger.info(f"RERANKER EXECUTION: Query Intent='{rerank_query}'")
+                
                 documents = [
                     f"Title: {h.get('title', '')}. "
                     f"Brand: {h.get('brand', '')}. "
@@ -151,10 +163,11 @@ class DiscoveryService(QdrantBaseService):
                     for h in hits
                 ]
                 rerank_top_n = max(20, limit)
-                reranked_indices = await reranker_service.rerank(query_text, documents, top_n=rerank_top_n)
+                reranked_indices = await reranker_service.rerank(rerank_query, documents, top_n=rerank_top_n)
                 hits = [hits[i] for i in reranked_indices]
             except Exception as e:
                 logger.error(f"Reranker failed: {e}")
+            
             rerank_ms = (time.time() - start_rerank) * 1000
 
         logger.info(f"SEARCH LATENCIES: Meili={search_ms:.2f}ms, Rerank={rerank_ms:.2f}ms")

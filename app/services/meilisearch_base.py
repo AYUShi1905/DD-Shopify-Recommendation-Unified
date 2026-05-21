@@ -30,6 +30,23 @@ class MeilisearchBaseService:
     async def close(self):
         await self.client.close()
 
+    async def raw_search(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Executes a raw POST request to the Meilisearch search endpoint.
+        Used for experimental features like 'personalize'.
+        """
+        import httpx
+        url = f"{settings.MEILI_URL}/indexes/{self.index_name}/search"
+        headers = {"Authorization": f"Bearer {settings.MEILI_API_KEY}"}
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, json=payload, headers=headers, timeout=10.0)
+            if response.status_code != 200:
+                error_detail = response.text
+                logger.error(f"Meilisearch Raw Search Error ({response.status_code}): {error_detail}")
+                response.raise_for_status()
+            return response.json()
+
     async def get_documents_by_ids(self, product_ids: List[str]) -> List[Dict[str, Any]]:
         """Fetch multiple documents by their product_id from Meilisearch."""
         if not product_ids:
