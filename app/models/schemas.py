@@ -43,11 +43,19 @@ class DebugRequest(BaseModel):
     product_ids: List[str]
 
 class SearchRequest(BaseModel):
+    query_text: str # Query text is required for semantic search
+    filters: Optional[Dict[str, Any]] = {}
+    limit: Optional[int] = 10
+    diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
+    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
+    rerank: bool = True
+
+class SearchV3Request(BaseModel):
     query_text: str 
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     rerank: bool = True
-    # Personalization History (Vectorless)
+    # Personalization History (Vectorless - V3 Only)
     viewed_ids: Optional[List[str]] = Field(default_factory=list)
     added_to_cart_ids: Optional[List[str]] = Field(default_factory=list)
     purchased_ids: Optional[List[str]] = Field(default_factory=list)

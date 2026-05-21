@@ -53,7 +53,7 @@ async def semantic_search_v2(request: Request, store_id: str, search_request: Se
 
 @router.post("/v3/{store_id}", response_model=SearchResponse)
 @limiter.limit(settings.RATE_LIMIT_STOREFRONT, key_func=get_store_only_key)
-async def hybrid_search_v3(request: Request, store_id: str, search_request: SearchRequest):
+async def hybrid_search_v3(request: Request, store_id: str, search_request: SearchV3Request):
     """
     Vectorless Personalized Search Entry Point (V3).
     Builds a shopper profile from history and uses Meilisearch re-ranking.
