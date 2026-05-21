@@ -1,4 +1,5 @@
 import logging
+from typing import List, Dict, Any
 from meilisearch_python_sdk import AsyncClient
 from core.config import settings
 
@@ -36,7 +37,9 @@ class MeilisearchBaseService:
         
         index = self.client.index(self.index_name)
         # Using the IN operator for efficient batch retrieval
-        filter_str = f"product_id IN [{', '.join([f'\"{pid}\"' for pid in product_ids])}]"
+        # Pre-formatting IDs to avoid backslashes in f-string (incompatible with Python < 3.12)
+        pids_joined = ", ".join(f'"{pid}"' for pid in product_ids)
+        filter_str = f"product_id IN [{pids_joined}]"
         
         # We use an empty query with a filter to retrieve specific IDs
         search_results = await index.search("", filter=filter_str, limit=len(product_ids))

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Request
 from typing import List
-from models.schemas import SearchRequest, SimilarRequest, SearchResponse, ProductResponse
+from models.schemas import SearchRequest, SearchV3Request, SimilarRequest, SearchResponse, ProductResponse
 from services.discovery import product_discovery
 from core.config import settings
 from utils.limiter import limiter, get_store_only_key
