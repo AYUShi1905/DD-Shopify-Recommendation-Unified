@@ -113,14 +113,105 @@ class RecommenderService(QdrantBaseService):
             )
             return [{"product_id": pid, "score": score} for pid, score in diverse_results]
 
-        total_ms = (time.time() - start_total) * 1000
-        logger.info(
-            f"PERSONALIZED RECOMMENDATION: "
-            f"Store={store_id}, "
-            f"Qdrant={qdrant_ms:.2f}ms, "
-            f"MMR=0.00ms, "
-            f"Total={total_ms:.2f}ms"
+    async def get_personalized_recommendations_v3(
+        self,
+        store_id: str,
+        viewed_ids: List[str] = None,
+        added_to_cart_ids: List[str] = None,
+        purchased_ids: List[str] = None,
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = 10
+    ) -> List[Dict[str, Any]]:
+        """
+        Vectorless Recommendation (V3).
+        Uses Multi-Pool Meilisearch queries with the 80/20 Relevance/Serendipity rule.
+        """
+        start_total = time.time()
+        
+        # 1. Gather historical data from Meilisearch
+        all_history_ids = list(set((viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])))
+        if not all_history_ids:
+            return []
+
+        history_hits = await product_discovery.meili.get_documents_by_ids(all_history_ids)
+        if not history_hits:
+            return []
+
+        # 2. Extract context (Brands/Categories)
+        from collections import Counter
+        brands = [h.get("brand") for h in history_hits if h.get("brand")]
+        categories = [h.get("category") for h in history_hits if h.get("category")]
+        
+        top_brand = Counter(brands).most_common(1)[0][0] if brands else None
+        top_category = Counter(categories).most_common(1)[0][0] if categories else None
+        
+        # 3. Build Multi-Pool Queries
+        # Pool 1: 80% Relevance (Same Brand + Same Category if possible)
+        query_80 = f"{top_brand or ''} {top_category or ''}".strip()
+        
+        # Pool 2: 20% Serendipity (Same Category, Different Brand)
+        query_20 = f"{top_category or ''}".strip()
+        filter_20 = f"brand != '{top_brand}'" if top_brand else None
+
+        # 4. Execute Parallel Multi-Search
+        from utils.filters import translate_filters_meili
+        base_filter = translate_filters_meili(store_id, filters)
+        
+        # We fetch more than limit to allow for interleaving and deduplication
+        fetch_limit = limit * 2 
+        
+        # Pool 1 Search
+        logger.info(f"V3 RECOM POOL 1 (80%): Query='{query_80}', Filters='{base_filter}'")
+        search_80 = await product_discovery.meili.client.index(product_discovery.meili.index_name).search(
+            query_80,
+            filter=base_filter,
+            limit=fetch_limit
         )
-        return [{"product_id": h.payload.get("product_id"), "score": h.score} for h in hits][:fetch_limit]
+        
+        # Pool 2 Search
+        final_filter_20 = f"({base_filter}) AND ({filter_20})" if base_filter and filter_20 else (filter_20 or base_filter)
+        logger.info(f"V3 RECOM POOL 2 (20%): Query='{query_20}', Filters='{final_filter_20}'")
+        search_20 = await product_discovery.meili.client.index(product_discovery.meili.index_name).search(
+            query_20,
+            filter=final_filter_20,
+            limit=fetch_limit
+        )
+
+        # 5. Interleave & Deduplicate
+        hits_80 = search_80.hits
+        hits_20 = search_20.hits
+        
+        combined_results = []
+        seen_ids = set(all_history_ids) # Don't recommend what they've already interacted with
+        
+        idx_80 = 0
+        idx_20 = 0
+        
+        while len(combined_results) < limit and (idx_80 < len(hits_80) or idx_20 < len(hits_20)):
+            # Add 4 from 80% pool
+            for _ in range(4):
+                if idx_80 < len(hits_80):
+                    hit = hits_80[idx_80]
+                    pid = hit.get("product_id")
+                    if pid not in seen_ids:
+                        combined_results.append({"product_id": pid, "score": hit.get("_rankingScore", 0.0)})
+                        seen_ids.add(pid)
+                    idx_80 += 1
+                if len(combined_results) >= limit: break
+            
+            if len(combined_results) >= limit: break
+
+            # Add 1 from 20% pool
+            if idx_20 < len(hits_20):
+                hit = hits_20[idx_20]
+                pid = hit.get("product_id")
+                if pid not in seen_ids:
+                    combined_results.append({"product_id": pid, "score": hit.get("_rankingScore", 0.0)})
+                    seen_ids.add(pid)
+                idx_20 += 1
+
+        total_ms = (time.time() - start_total) * 1000
+        logger.info(f"V3 RECOMMENDATION COMPLETED: Store={store_id}, Total={total_ms:.2f}ms")
+        return combined_results
 
 product_recommender = RecommenderService()

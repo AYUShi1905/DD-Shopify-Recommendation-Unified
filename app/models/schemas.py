@@ -81,6 +81,14 @@ class RecommendRequest(BaseModel):
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
 
+class RecommendV3Request(BaseModel):
+    viewed_ids: Optional[List[str]] = Field(default_factory=list)
+    added_to_cart_ids: Optional[List[str]] = Field(default_factory=list)
+    purchased_ids: Optional[List[str]] = Field(default_factory=list)
+    filters: Optional[Dict[str, Any]] = {}
+    limit: Optional[int] = 10
+    # Note: No rerank or diversity_penalty as this is Meilisearch-only v3
+
 class ProductResponse(BaseModel):
     product_id: str
     score: float

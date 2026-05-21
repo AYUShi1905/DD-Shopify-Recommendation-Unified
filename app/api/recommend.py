@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Request
-from models.schemas import RecommendRequest, ComplementaryRequest, SearchResponse, ProductResponse
+from models.schemas import RecommendRequest, RecommendV3Request, ComplementaryRequest, SearchResponse, ProductResponse
 from services.recommender import product_recommender
 from services.discovery import product_discovery
 from core.config import settings
@@ -30,6 +30,27 @@ async def get_personalized_recommendations(request: Request, store_id: str, reco
     except Exception as e:
         logger.error(f"Personalized recommendation failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Recommendation engine failed.")
+
+@router.post("/v3/{store_id}", response_model=SearchResponse)
+@limiter.limit(settings.RATE_LIMIT_STOREFRONT, key_func=get_store_only_key)
+async def get_personalized_recommendations_v3(request: Request, store_id: str, recommend_request: RecommendV3Request):
+    """
+    Vectorless Personalized Recommendation Entry Point (V3).
+    Builds a shopper profile and uses multi-pool Meilisearch logic (80/20 rule).
+    """
+    try:
+        results = await product_recommender.get_personalized_recommendations_v3(
+            store_id=store_id,
+            viewed_ids=recommend_request.viewed_ids,
+            added_to_cart_ids=recommend_request.added_to_cart_ids,
+            purchased_ids=recommend_request.purchased_ids,
+            filters=recommend_request.filters,
+            limit=recommend_request.limit
+        )
+        return SearchResponse(status="success", results=results)
+    except Exception as e:
+        logger.error(f"V3 Recommendation API failed for store {store_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail="Personalized recommendation operation failed.")
 
 @router.post("/{store_id}/complementary/{product_id}", response_model=SearchResponse)
 @limiter.limit(settings.RATE_LIMIT_STOREFRONT, key_func=get_store_only_key)
