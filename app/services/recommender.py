@@ -124,7 +124,8 @@ class RecommenderService(QdrantBaseService):
     ) -> List[Dict[str, Any]]:
         """
         Vectorless Recommendation (V3).
-        Uses Multi-Pool Meilisearch queries with the 80/20 Relevance/Serendipity rule.
+        Uses Weighted scoring (Recent Views = 5, Cart = 3, Purchase = 2).
+        Multi-Pool Meilisearch queries with the 80/20 Relevance/Serendipity rule.
         """
         start_total = time.time()
         
@@ -137,14 +138,30 @@ class RecommenderService(QdrantBaseService):
         if not history_hits:
             return []
 
-        # 2. Extract context (Brands/Categories)
+        # 2. Weighted Context Extraction
+        # We assign higher points to brands/categories from recent views
+        id_weights = {}
+        for pid in (viewed_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 5
+        for pid in (added_to_cart_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 3
+        for pid in (purchased_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 2
+
         from collections import Counter
-        brands = [h.get("brand") for h in history_hits if h.get("brand")]
-        categories = [h.get("category") for h in history_hits if h.get("category")]
+        brand_scores = Counter()
+        cat_scores = Counter()
+
+        for hit in history_hits:
+            pid = hit.get("product_id")
+            weight = id_weights.get(pid, 1)
+            brand = hit.get("brand")
+            cat = hit.get("category")
+            if brand: brand_scores[brand] += weight
+            if cat: cat_scores[cat] += weight
         
-        top_brand = Counter(brands).most_common(1)[0][0] if brands else None
-        top_category = Counter(categories).most_common(1)[0][0] if categories else None
+        top_brand = brand_scores.most_common(1)[0][0] if brand_scores else None
+        top_category = cat_scores.most_common(1)[0][0] if cat_scores else None
         
+        logger.info(f"V3 PROFILE: Top Brand='{top_brand}' ({brand_scores.get(top_brand)} pts), Top Cat='{top_category}' ({cat_scores.get(top_category)} pts)")
+
         # 3. Build Multi-Pool Queries
         # Pool 1: 80% Relevance (Same Brand + Same Category if possible)
         query_80 = f"{top_brand or ''} {top_category or ''}".strip()
