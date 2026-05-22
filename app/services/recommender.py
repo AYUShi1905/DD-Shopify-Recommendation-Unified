@@ -47,18 +47,27 @@ class RecommenderService(QdrantBaseService):
         }
 
         # 3. Build Weighted Positive IDs list for Qdrant Recommend API
+        # Apply Recency Decay to interaction weights
         positive_ids = []
-
-        def add_weighted_ids(pids, weight):
-            if not pids: return
-            for pid in pids:
-                internal_id = id_to_internal.get(pid)
-                if internal_id in existing_internal_ids:
-                    positive_ids.extend([internal_id] * int(weight))
-
-        add_weighted_ids(viewed_ids, settings.WEIGHT_VIEW)
-        add_weighted_ids(added_to_cart_ids, settings.WEIGHT_CART)
-        add_weighted_ids(purchased_ids, settings.WEIGHT_PURCHASE)
+        
+        # Combine all history for recency calculation (recent last)
+        all_interactions = (viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])
+        num_interactions = len(all_interactions)
+        
+        for i, pid in enumerate(all_interactions):
+            # Base weight
+            base = 0
+            if pid in (purchased_ids or []): base = settings.WEIGHT_PURCHASE
+            elif pid in (added_to_cart_ids or []): base = settings.WEIGHT_CART
+            elif pid in (viewed_ids or []): base = settings.WEIGHT_VIEW
+            
+            # Recency multiplier: 1.0 (oldest) up to 3.0 (most recent)
+            recency_factor = 1.0 + (2.0 * (i / max(1, num_interactions - 1)))
+            total_weight = int(base * recency_factor)
+            
+            internal_id = id_to_internal.get(pid)
+            if internal_id in existing_internal_ids:
+                positive_ids.extend([internal_id] * total_weight)
 
         if not positive_ids:
             return []
