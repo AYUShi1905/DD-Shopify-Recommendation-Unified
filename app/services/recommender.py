@@ -162,13 +162,20 @@ class RecommenderService(QdrantBaseService):
         
         logger.info(f"V3 PROFILE: Top Brand='{top_brand}' ({brand_scores.get(top_brand)} pts), Top Cat='{top_category}' ({cat_scores.get(top_category)} pts)")
 
-        # 3. Build Multi-Pool Queries
-        # Pool 1: 80% Relevance (Same Brand + Same Category if possible)
+        # 3. Build Multi-Pool Queries & Filters (Hybrid Approach)
+        # Pool 1: 80% Relevance (Query for ranking, OR filter for strictness)
         query_80 = f"{top_brand or ''} {top_category or ''}".strip()
+        p1_filters = []
+        if top_brand: p1_filters.append(f"brand = '{top_brand}'")
+        if top_category: p1_filters.append(f"category = '{top_category}'")
+        filter_80 = f"({' OR '.join(p1_filters)})" if p1_filters else None
         
-        # Pool 2: 20% Serendipity (Same Category, Different Brand)
+        # Pool 2: 20% Serendipity (Query for ranking, Category match + Brand exclusion filter)
         query_20 = f"{top_category or ''}".strip()
-        filter_20 = f"brand != '{top_brand}'" if top_brand else None
+        p2_filters = []
+        if top_category: p2_filters.append(f"category = '{top_category}'")
+        if top_brand: p2_filters.append(f"brand != '{top_brand}'")
+        filter_20 = f"({' AND '.join(p2_filters)})" if p2_filters else None
 
         # 4. Execute Parallel Multi-Search
         from utils.filters import translate_filters_meili
@@ -177,15 +184,16 @@ class RecommenderService(QdrantBaseService):
         # We fetch more than limit to allow for interleaving and deduplication
         fetch_limit = limit * 2 
         
-        # Pool 1 Search
-        logger.info(f"V3 RECOM POOL 1 (80%): Query='{query_80}', Filters='{base_filter}'")
+        # Pool 1 Search (Hybrid: Query + Strict OR Filter)
+        final_filter_80 = f"({base_filter}) AND ({filter_80})" if base_filter and filter_80 else (filter_80 or base_filter)
+        logger.info(f"V3 RECOM POOL 1 (80%): Query='{query_80}', Filters='{final_filter_80}'")
         search_80 = await product_discovery.meili.client.index(product_discovery.meili.index_name).search(
             query_80,
-            filter=base_filter,
+            filter=final_filter_80,
             limit=fetch_limit
         )
         
-        # Pool 2 Search
+        # Pool 2 Search (Hybrid: Query + Strict Category Filter)
         final_filter_20 = f"({base_filter}) AND ({filter_20})" if base_filter and filter_20 else (filter_20 or base_filter)
         logger.info(f"V3 RECOM POOL 2 (20%): Query='{query_20}', Filters='{final_filter_20}'")
         search_20 = await product_discovery.meili.client.index(product_discovery.meili.index_name).search(
