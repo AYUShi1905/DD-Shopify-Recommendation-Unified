@@ -139,11 +139,25 @@ class RecommenderService(QdrantBaseService):
             return []
 
         # 2. Weighted Context Extraction
-        # We assign higher points to brands/categories from recent views
+        # We assign higher points to brands/categories from recent views with Recency Decay.
+        # The last N items get exponentially higher weight.
         id_weights = {}
-        for pid in (viewed_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 5
-        for pid in (added_to_cart_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 3
-        for pid in (purchased_ids or []): id_weights[pid] = id_weights.get(pid, 0) + 2
+        
+        # Combine all history, keeping order of appearance (recent last)
+        all_interactions = (viewed_ids or []) + (added_to_cart_ids or []) + (purchased_ids or [])
+        
+        # Apply decay: index from the end gets higher weight
+        num_interactions = len(all_interactions)
+        for i, pid in enumerate(all_interactions):
+            # Base weight: View=5, Cart=3, Purchase=2
+            base = 0
+            if pid in (purchased_ids or []): base = 2
+            elif pid in (added_to_cart_ids or []): base = 3
+            elif pid in (viewed_ids or []): base = 5
+            
+            # Recency multiplier: 1.0 (oldest) up to 3.0 (most recent)
+            recency_factor = 1.0 + (2.0 * (i / max(1, num_interactions - 1)))
+            id_weights[pid] = id_weights.get(pid, 0) + (base * recency_factor)
 
         from collections import Counter
         brand_scores = Counter()
@@ -160,7 +174,7 @@ class RecommenderService(QdrantBaseService):
         top_brand = brand_scores.most_common(1)[0][0] if brand_scores else None
         top_category = cat_scores.most_common(1)[0][0] if cat_scores else None
         
-        logger.info(f"V3 PROFILE: Top Brand='{top_brand}' ({brand_scores.get(top_brand)} pts), Top Cat='{top_category}' ({cat_scores.get(top_category)} pts)")
+        logger.info(f"V3 PROFILE: Top Brand='{top_brand}' ({brand_scores.get(top_brand):.2f} pts), Top Cat='{top_category}' ({cat_scores.get(top_category):.2f} pts)")
 
         # 3. Build Multi-Pool Queries & Filters (Hybrid Approach)
         # Pool 1: 80% Relevance (Query for ranking, OR filter for strictness)
