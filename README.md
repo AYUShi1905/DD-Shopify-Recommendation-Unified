@@ -186,7 +186,17 @@ WEIGHT_PURCHASE=5.0
     python3 main.py
     ```
 
-4.  **API Documentation:**
+4.  **Qdrant Keep-Alive / Testing Script:**
+    If your Qdrant instance goes down or becomes inactive (e.g., due to cloud provider cold starts or inactivity timeouts), you can run the ping utility to wake it up and test the vector similarity search path:
+    ```bash
+    python ping_qdrant.py
+    ```
+    This script automatically retrieves a sample product vector from your database and queries Qdrant for similar items. You can also target a specific store or product:
+    ```bash
+    python ping_qdrant.py --store-id <store_id> --product-id <product_id> --limit 5
+    ```
+
+5.  **API Documentation:**
     Interactive Swagger documentation is available at `/docs` relative to the host address. For full documentation of all sync and search endpoints, see the [API Endpoint Specifications](00_docs/api_endpoints.md).
 
 ---
