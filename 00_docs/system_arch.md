@@ -7,91 +7,136 @@ This document provides a deep dive into the technical architecture, component in
 ## 1. High-Level Architecture
 The system is built as a high-performance microservice designed for real-time e-commerce personalization and discovery.
 
+```mermaid
+graph TD
+    subgraph Shopify_Storefront [Shopify Storefront & Admin]
+        Shopper[Shopper / Client]
+        Merchant[Merchant Admin]
+    end
+
+    subgraph FastAPI_Application [FastAPI Application Layer]
+        SyncAPI[Sync API: /sync]
+        SearchAPI[Search API: /search]
+        RecommendAPI[Recommend API: /recommend]
+        AdminAPI[Admin API: /admin]
+        HealthAPI[Health API: /health]
+        
+        IndexerService[Indexer Service]
+        DiscoveryService[Discovery Service]
+        RecommenderService[Recommender Service]
+        EmbeddingService[Embedding Service: LangChain]
+    end
+
+    subgraph Storage_Layer [Dual Storage Engines]
+        Meili[(Meilisearch Engine)]
+        Qdrant[(Qdrant Vector Database)]
+    end
+
+    subgraph External_AI [External AI Services]
+        GoogleAI((Google GenAI API: gemini-embedding-001))
+    end
+
+    Merchant -->|Ingest Catalog| SyncAPI
+    Shopper -->|Search Queries| SearchAPI
+    Shopper -->|Interactions / History| RecommendAPI
+
+    SyncAPI --> IndexerService
+    SearchAPI --> DiscoveryService
+    RecommendAPI --> RecommenderService
+
+    IndexerService -->|Batch Text Vectorization| EmbeddingService
+    EmbeddingService -->|LangChain Async Embeddings| GoogleAI
+    IndexerService -->|Sync Search Payload| Meili
+    IndexerService -->|Upsert Vectors & Payload| Qdrant
+
+    DiscoveryService -->|Faceted Text Search| Meili
+    DiscoveryService -->|Similar & Complementary Queries| Qdrant
+    RecommenderService -->|Weighted RecommendQuery| Qdrant
+```
+
 ### Core Components
-1.  **FastAPI Application:** Entry point for storefront and administrative requests. Handles request validation, orchestration, and business logic.
-2.  **Embedding Service:** Transforms Search Core fields (`title`, `description`, `brand`, `category`, `tags`) into 768-dim vectors using Jina AI.
-3.  **Reranking Service (Search Only):** A high-precision Cross-Encoder (Jina Reranker v2) that re-evaluates the top candidates from a vector search for maximum linguistic relevance during semantic searches.
-4.  **Qdrant Vector Database:** Manages high-dimensional vectors and associated standardized metadata, providing similarity searches via the unified **`query_points`** API.
+1. **FastAPI Application:** High-performance async web framework handling request validation, tenant rate limiting, and business logic routing.
+2. **Embedding Service:** Powered by `langchain-google-genai` using Google's `gemini-embedding-001` model to generate 768-dimensional text embeddings for Qdrant.
+3. **Meilisearch Engine:** Dedicated search engine delivering sub-10ms keyword search, typo tolerance, prefix matching, and faceted filtering.
+4. **Qdrant Vector Database:** Manages high-dimensional vectors and structured payload metadata, powering similarity queries and weighted user recommendations via native `RecommendQuery` APIs.
 
 ---
 
-## 2. Standardized Ingestion Pipeline (Tri-tier Schema)
-To maintain a high-quality "Digital Fingerprint" for every product, the ingestion process follows a strict pipeline:
+## 2. Standardized Dual-Write Ingestion Pipeline
+To keep both search and vector stores in sync, the ingestion pipeline follows a standardized workflow:
 
-1.  **Identity:** Map `product_id`.
-2.  **Search Core (Vectorization):** Extract root text fields (`title`, `description`, `brand`, `category`, `tags`) to generate a single normalized vector.
-3.  **Commerce Metadata (Nested Payload):** Categorical, numeric, and state fields are stored within a nested `metadata` object in the Qdrant payload.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Merchant
+    participant API as FastAPI (/sync/{store_id}/products)
+    participant Embed as Embedding Service (Google GenAI)
+    participant Meili as Meilisearch
+    participant Qdrant as Qdrant VDB
 
----
+    Merchant->>API: POST /sync/{store_id}/products (Tri-tier JSON)
+    Note over API: 1. Extract Search Core (Title, Brand, Category, Tags, Description)
+    API->>Embed: Batch vectorization (aembed_documents)
+    Embed-->>API: 768-dim Vectors
+    
+    par Dual-Write Persistence
+        API->>Meili: Add Documents (Payload + Primary Key)
+        API->>Qdrant: Upsert Points (Deterministic UUID, Vectors, Nested Metadata)
+    end
+    
+    Meili-->>API: Success
+    Qdrant-->>API: Success
+    API-->>Merchant: SyncResponse (Count of synced items)
+```
 
-## 3. Two-Stage Retrieval for Search (Neural Reranking)
-To ensure the #1 search result is the most accurate, the system implements a two-stage neural funnel for semantic search queries.
-
-### Stage 1: Fast Retrieval (The Net)
-*   **Action:** Qdrant retrieves the **Top 50** candidates from the store partition based on the query vector.
-*   **Target:** High recall; find all likely matches quickly.
-
-### Stage 2: Neural Reranking (The Judge)
-*   **Action:** Jina Reranker v2 performs a deep linguistic comparison (Cross-Encoding) between the user's **Query Text** and the **Top 50 Candidates**.
-*   **Outcome:** Accurate re-sorting based on fine-grained linguistics (negations, context, precise attributes) that vector search alone might miss.
-
----
-
-## 4. Personalization Logic (Weighted Intent)
-The system represents a customer's current preference in the product vector space using a "User Interest Vector".
-
-### Implementation: Weighted Recommendation
-*   **Interaction Weights:** 
-    *   **Purchased (High):** Weight 5.0
-    *   **Cart (Medium):** Weight 3.0
-    *   **Viewed (Low):** Weight 1.0
-*   **Vector Search:** The system uses the Qdrant **`query_points`** API with a **`RecommendQuery`** and the `AVERAGE_VECTOR` strategy to find the closest products in the merchant's partition.
-*   **Resiliency:** The engine pre-validates all interaction IDs against the index before generating recommendations.
-
----
-
-## 4. Multi-tenancy & Nested Indexing
-Security and speed are achieved through native Qdrant multi-tenancy and automatic indexing:
-
-*   **Tenant Isolation:** `store_id` is used as a mandatory partition key.
-*   **Secure Data Deletion:** Entire store data can be wiped via the `delete-store` API, using the `FilterSelector` in Qdrant to ensure only records matching the target `store_id` are removed.
-*   **Automatic Startup Indexing:** On server startup, the system ensures all standardized commerce fields have corresponding payload indexes:
-    *   **Root Keyword Indexes:** `brand`, `category`, `tags`, `product_id`.
-    *   **Nested Keyword Indexes:** `metadata.color`, `metadata.size`, `metadata.material`, `metadata.gender`, `metadata.season`, `metadata.collection`.
-    *   **Nested Range Indexes:** `metadata.price`, `metadata.discount`, `metadata.rating`, `metadata.weight`.
-    *   **Nested Boolean Index:** `metadata.is_available`.
+1. **Deterministic Identity:** Product IDs are mapped to deterministic UUID5s using `store_id` and `product_id`.
+2. **Search Core Text:** Combines `title`, `brand`, `category`, `description`, and `tags` into a standardized string.
+3. **Google Vectorization:** Vectors are computed asynchronously in batches using LangChain's `aembed_documents`.
+4. **Normalized Metadata:** Metadata lists (colors, sizes, materials) are trimmed, lowercased, and deduplicated.
+5. **Parallel Upsert:** Products are written to Meilisearch (for text search) and Qdrant (for vector recommendations).
 
 ---
 
-## 5. Filtering Strategy (Strict Schema)
-The engine strictly enforces a standardized schema to guarantee performance:
+## 3. Storefront Search Pipeline (Meilisearch)
+Storefront search is optimized for instant customer response times without external API hops:
 
-*   **Logic Mapping:**
-    *   **Arrays:** Treated as "Match Any" (OR) within a single field.
-    *   **Objects (Min/Max):** Translated into range queries for numeric data.
-    *   **Prefixing:** The `translate_filters` utility automatically prefixes non-root keys with `metadata.` to ensure correct indexing.
-
----
-
-## 6. Diversity Re-ranking (MMR)
-To prevent "result clustering" (e.g., showing only identical white t-shirts), the system implements a post-search re-ranking phase.
-
-### Maximal Marginal Relevance (MMR)
-*   **Algorithm:** When `diversity_penalty > 0` is requested, the engine fetches a larger candidate pool (Top 50) including their vectors.
-*   **Objective:** Iteratively select items that balance high relevance (semantic score) with low redundancy (cosine similarity to already selected items).
-*   **Equation:** `Score = (1 - λ) * Relevance - λ * MaxSimilarity(already_selected)`.
+* **Typo Tolerance:** Handles customer spelling mistakes out of the box (e.g., "snakers" → "sneakers").
+* **Prefix Search:** Delivers search-as-you-type completions as the user enters characters.
+* **Faceted Filtering:** Filters by price ranges, colors, sizes, and stock availability directly in Meilisearch syntax.
+* **Latency Profile:** Typically under 10ms.
 
 ---
 
-## 7. Health & Monitoring
-The system provides a detailed `/health` endpoint for proactive monitoring of critical dependencies:
+## 4. Personalization & Recommendation Pipeline (Qdrant)
+The recommendation system calculates a **User Interest Vector** by applying business weights to historical shopper interactions:
 
-*   **Jina AI Latency:** Measures real-time round-trip latency for embedding generation.
-*   **Qdrant Segment Health:** Monitors collection status (`green`/`yellow`/`red`), optimizer status, and segment fragmentation.
+### Interaction Weights
+* **Purchased (High Intent):** 5.0x Weight
+* **Added to Cart (Medium Intent):** 3.0x Weight
+* **Viewed (General Interest):** 1.0x Weight
+
+### Vector Search Flow
+1. **ID Pre-Validation:** Retrieves existing point vectors for user-provided interaction IDs.
+2. **Qdrant `RecommendQuery`:** Executes a vector search using the `AVERAGE_VECTOR` strategy across positive interaction IDs.
+3. **Tenant Filtering:** Automatically applies merchant tenant isolation (`store_id`) and commerce metadata filters.
+4. **Diversity Re-Ranking (MMR):** When `diversity_penalty > 0.0`, Maximal Marginal Relevance (MMR) is computed locally via NumPy on candidate vectors to balance relevance and variety.
 
 ---
 
-## 8. System Lifecycle Management
-The application utilizes FastAPI's **lifespan** context to manage resources:
-*   **Startup:** Pre-initializes the collection and all nested payload indexes. Validates Qdrant connectivity.
-*   **Shutdown:** Gracefully closes the Qdrant client and other persistent connections.
+## 5. Similar & Complementary Discovery
+* **Similar Products (`/search/{store_id}/similar/{product_id}`):** Retrieves the target product vector from Qdrant and searches for nearest neighbors in the same store, excluding the product itself.
+* **Complementary Products ("Complete the Look") (`/recommend/{store_id}/complementary/{product_id}`):** Retrieves the target product vector, excludes the item and its own category, and executes a grouped nearest-neighbor query (`group_by="category"`) to recommend items across different categories (e.g., matching a jacket with pants and boots).
+
+---
+
+## 6. Multi-Tenancy & Security
+* **Tenant Isolation:** `store_id` is the mandatory partition key for all operations. No query or upsert is executed without strict store-level filtering.
+* **Tenant Data Deletion:** Complete store removal (`DELETE /sync/{store_id}/delete-store`) wipes all merchant documents from both Qdrant and Meilisearch simultaneously.
+* **Rate Limiting:** Managed via `slowapi` on a per-store basis (`RATE_LIMIT_STOREFRONT` and `RATE_LIMIT_SYNC`).
+
+---
+
+## 7. System Lifecycle Management
+The application manages database connections via FastAPI's **lifespan** context:
+* **Startup:** Pre-initializes Qdrant collections and payload indexes, validates Meilisearch index availability, and configures Google GenAI clients.
+* **Shutdown:** Gracefully terminates database connections and client sessions.

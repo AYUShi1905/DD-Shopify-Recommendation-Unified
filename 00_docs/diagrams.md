@@ -1,96 +1,161 @@
 # Project Architecture & UML Diagrams
 
-This document contains the visual representations of the **Unified Shopify Recommendation Engine** using [Mermaid.js](https://mermaid.js.org/).
+This document contains visual diagrams for the **Unified Shopify Recommendation Engine** using [Mermaid.js](https://mermaid.js.org/).
 
 ---
 
 ### 1. Component Architecture
-Shows the high-level interaction between the core system components and external AI services.
+High-level overview showing the separation of responsibilities between the FastAPI application, Meilisearch, Qdrant, and Google GenAI.
 
 ```mermaid
 graph TD
-    subgraph Shopify_Store [Shopify Storefront/Admin]
-        Store[Merchant/Shopper]
+    subgraph Shopify_Storefront [Shopify Storefront / Merchant Admin]
+        Shopper[Shopper Client]
+        Merchant[Merchant Store]
     end
 
-    subgraph FastAPI_Application [FastAPI Application]
-        Sync[Sync API]
-        Search[Search API]
-        Recommend[Recommend API]
-        QService[Qdrant Service]
-        EService[Embedding Service]
-        Reranker[Reranking Service]
+    subgraph FastAPI_Microservice [FastAPI Microservice Application]
+        SyncRouter[Sync API: /sync]
+        SearchRouter[Search API: /search]
+        RecommendRouter[Recommend API: /recommend]
+        AdminRouter[Admin API: /admin]
+        HealthRouter[Health API: /health]
+        
+        Indexer[Indexer Service]
+        Discovery[Discovery Service]
+        Recommender[Recommender Service]
+        Embeddings[Embedding Service: LangChain]
     end
 
-    subgraph Qdrant_VDB [Qdrant Vector Database]
-        Collection[(Shared Collection)]
-        MetaIndex[[Nested Metadata Index]]
-        TenantIndex[[Tenant Index: store_id]]
+    subgraph Search_Store [Search Engine: Meilisearch]
+        MeiliIndex[(Meilisearch Catalog Index)]
     end
 
-    subgraph External_Services [AI Services]
-        Jina_Embed((Jina AI Embed))
-        Jina_Rerank((Jina AI Rerank))
+    subgraph Vector_Store [Vector Database: Qdrant]
+        Collection[(Qdrant Shared Collection)]
+        TenantPartition[[Tenant Partition Key: store_id]]
+        MetadataIndexes[[Nested Payload Indexes]]
     end
 
-    Store -->|Ingest| Sync
-    Store -->|Query| Search
-    Store -->|History| Recommend
+    subgraph External_AI [External AI Services]
+        GoogleGenAI((Google GenAI API: gemini-embedding-001))
+    end
 
-    Sync -->|Vectorize| EService
-    Sync -->|Upsert| QService
-    
-    Search -->|Vectorize| EService
-    Search -->|Rerank| Reranker
-    Search -->|Filter| QService
-    
-    Recommend -->|Weighted| QService
-    
-    EService -->|REST| Jina_Embed
-    Reranker -->|REST| Jina_Rerank
-    QService -->|gRPC/REST| Collection
-    Collection --- MetaIndex
-    Collection --- TenantIndex
+    Merchant -->|Ingest Catalog| SyncRouter
+    Shopper -->|Search Query| SearchRouter
+    Shopper -->|Interactions / History| RecommendRouter
+
+    SyncRouter --> Indexer
+    SearchRouter --> Discovery
+    RecommendRouter --> Recommender
+
+    Indexer -->|Batch Vectorization| Embeddings
+    Embeddings -->|Async REST aembed_documents| GoogleGenAI
+    Indexer -->|Sync Documents| MeiliIndex
+    Indexer -->|Upsert Vectors & Payload| Collection
+
+    Discovery -->|Instant Text Search & Facets| MeiliIndex
+    Discovery -->|Similar & Complementary Queries| Collection
+    Recommender -->|Weighted RecommendQuery| Collection
+
+    Collection --- TenantPartition
+    Collection --- MetadataIndexes
 ```
 
 ---
 
-### 2. Semantic Search Flow: Two-Stage Funnel
-Illustrates the high-precision retrieval funnel.
+### 2. Storefront Search Flow (Meilisearch)
+Illustrates the sub-10ms instant keyword search with typo-tolerance and faceted filters.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Shopper
-    participant API as FastAPI (Search)
-    participant Jina as Jina AI (Embed)
-    participant Qdrant as Qdrant VDB
-    participant Reranker as Jina AI (Rerank)
+    participant API as FastAPI (POST /search/{store_id})
+    participant Meili as Meilisearch Engine
 
-    Shopper->>API: POST /search (Query Text)
-    API->>Jina: Request Query Vector
-    Jina-->>API: Returning Embedding
-    
-    rect rgb(240, 240, 240)
-        Note over API, Qdrant: Stage 1: Fast Retrieval (Recall)
-        API->>Qdrant: Retrieve Top 50 candidates
-        Qdrant-->>API: Top 50 Matches + Vectors
-    end
-
-    rect rgb(240, 240, 240)
-        Note over API, Reranker: Stage 2: Neural Reranking (Precision)
-        API->>Reranker: Query + Top 50 Docs
-        Reranker-->>API: Re-sorted Indices (Top 20)
-    end
-    
-    Note over API: (Optional) Apply MMR Diversity
-    API-->>Shopper: Scored Results
+    Shopper->>API: POST /search/{store_id} (query_text, filters, limit)
+    Note over API: Translate standardized filters into Meilisearch filter string
+    API->>Meili: index.search(query_text, filter=filter_str, limit=limit)
+    Meili-->>API: Scored Hits (Typo-tolerant, Prefix-matched)
+    API-->>Shopper: SearchResponse (List of product_ids and scores)
 ```
 
 ---
 
-### 3. Data Model (Class Diagram)
-Represents the **Tri-tier Structured Design** and the relationships between identity, search core, and metadata.
+### 3. Personalized Recommendation Flow (Qdrant + MMR)
+Illustrates how customer interaction history is weighted and converted into personalized recommendations with diversity.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Shopper
+    participant API as FastAPI (POST /recommend/{store_id})
+    participant RecService as Recommender Service
+    participant Qdrant as Qdrant Vector DB
+
+    Shopper->>API: POST /recommend/{store_id} (viewed_ids, added_to_cart_ids, purchased_ids)
+    API->>RecService: get_personalized_recommendations()
+    
+    rect rgb(245, 245, 245)
+        Note over RecService: 1. ID Pre-Validation
+        RecService->>Qdrant: retrieve(internal_ids)
+        Qdrant-->>RecService: Existing Valid Points
+    end
+
+    rect rgb(245, 245, 245)
+        Note over RecService: 2. Build Weighted Positive IDs
+        Note over RecService: Purchased: 5x | Cart: 3x | Viewed: 1x
+    end
+
+    RecService->>Qdrant: query_points(RecommendQuery, positive=positive_ids, strategy=AVERAGE_VECTOR)
+    Qdrant-->>RecService: Nearest Neighbor Points + Vectors
+
+    rect rgb(245, 245, 245)
+        Note over RecService: 3. (Optional) MMR Diversity Re-ranking via NumPy
+    end
+
+    RecService-->>API: Ranked Recommendations
+    API-->>Shopper: SearchResponse (List of product_ids and scores)
+```
+
+---
+
+### 4. Dual-Write Ingestion Pipeline Flow
+Illustrates how product catalogs are synchronized across both storage engines simultaneously.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Merchant
+    participant API as FastAPI (POST /sync/{store_id}/products)
+    participant Indexer as Indexer Service
+    participant Embed as Google GenAI (LangChain)
+    participant Meili as Meilisearch
+    participant Qdrant as Qdrant VDB
+
+    Merchant->>API: POST /sync/{store_id}/products (ProductUpsert JSON)
+    API->>Indexer: ingest_products(store_id, products)
+    
+    Note over Indexer: 1. Extract Search Core Text (Title, Brand, Category, Tags, Description)
+    Indexer->>Embed: aembed_documents(texts)
+    Embed-->>Indexer: 768-dim Vectors (gemini-embedding-001)
+
+    par Parallel Ingestion
+        Indexer->>Meili: add_documents(meili_docs, primary_key="id")
+        Indexer->>Qdrant: upsert(collection_name, points)
+    end
+
+    Meili-->>Indexer: Success
+    Qdrant-->>Indexer: Success
+    Indexer-->>API: Sync Count
+    API-->>Merchant: SyncResponse (status="success", count=N)
+```
+
+---
+
+### 5. Data Model (Class Diagram)
+Represents the **Tri-tier Structured Design** decoupling identity, search core, and commerce metadata.
 
 ```mermaid
 classDiagram
@@ -103,98 +168,48 @@ classDiagram
         +List~String~ tags
         +ProductMetadata metadata
     }
-    
+
     class ProductMetadata {
-        +Float price
-        +Float discount
-        +Float rating
-        +Float weight
-        +String color
-        +String size
-        +String material
-        +String gender
-        +String season
-        +String collection
+        +List~Float~ price
+        +Optional~Float~ discount
+        +Optional~Float~ rating
+        +List~Float~ weight
+        +List~String~ color
+        +List~String~ size
+        +List~String~ material
+        +List~String~ gender
+        +List~String~ age_group
+        +List~String~ season
+        +List~String~ collection
         +Boolean is_available
     }
-    
+
+    class SearchRequest {
+        +String query_text
+        +Optional~Dict~ filters
+        +Optional~Int~ limit
+    }
+
+    class SimilarRequest {
+        +Optional~Dict~ filters
+        +Optional~Int~ limit
+        +Float diversity_penalty
+    }
+
     class RecommendRequest {
         +List~String~ viewed_ids
         +List~String~ added_to_cart_ids
         +List~String~ purchased_ids
-        +Dict filters
-        +Int limit
+        +Optional~Dict~ filters
+        +Optional~Int~ limit
+        +Float diversity_penalty
     }
-    
+
+    class ComplementaryRequest {
+        +Optional~Dict~ filters
+        +Optional~Int~ limit
+        +Float diversity_penalty
+    }
+
     ProductUpsert *-- ProductMetadata : contains
-```
-
----
-
-### 3. Standardized Ingestion Flow (Sequence Diagram)
-Illustrates the process of syncing products with the specialized Search Core vs. Metadata split.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Merchant
-    participant API as FastAPI (Sync)
-    participant Jina as Jina AI (Embeddings)
-    participant Qdrant as Qdrant VDB
-
-    Merchant->>API: POST /sync (Tri-tier JSON)
-    Note over API: Extract Search Core (Title, Brand, Cat, Tags)
-    API->>Jina: Request 768-dim Vectors
-    Jina-->>API: Returning Embeddings
-    Note over API: Map Commerce Metadata to nested object
-    API->>Qdrant: Upsert Points (Vector + Nested Payload)
-    Qdrant-->>API: Success
-    API-->>Merchant: SyncResponse (Count)
-```
-
----
-
-### 4. Personalized Recommendation Logic (Sequence Diagram)
-Shows the weighted interaction logic and the validation against the index.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Shopper
-    participant API as FastAPI (Recommend)
-    participant QService as Qdrant Service
-    participant Qdrant as Qdrant VDB
-
-    Shopper->>API: POST /recommend (User History)
-    API->>QService: get_personalized_recommendations()
-    
-    rect rgb(240, 240, 240)
-        Note over QService: Step 1: ID Validation
-        QService->>Qdrant: retrieve(IDs)
-        Qdrant-->>QService: Existing Points
-    end
-
-    rect rgb(240, 240, 240)
-        Note over QService: Step 2: Apply Weights
-        Note over QService: Viewed(1x), Cart(3x), Purchased(5x)
-    end
-    
-    QService->>Qdrant: recommend(Weighted Positive IDs + Filters)
-    Qdrant-->>QService: Scored Matches
-    QService-->>API: Results
-    API-->>Shopper: JSON Suggestions
-```
-
----
-
-### 5. Multi-tenant Filtering Logic
-Shows how the system automatically maps merchant filters to the nested metadata.
-
-```mermaid
-graph LR
-    A[Merchant Filter: 'price' < 100] --> B{translate_filters}
-    C[Merchant Filter: 'brand' = 'Nike'] --> B
-    
-    B --> D[Qdrant Filter: 'metadata.price' < 100]
-    B --> E[Qdrant Filter: 'brand' = 'Nike']
 ```

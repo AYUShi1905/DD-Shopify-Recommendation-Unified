@@ -1,5 +1,9 @@
 # Future Proposal: Dynamic Metadata & Custom Tenant Indexing
 
+> [!WARNING]
+> **ARCHITECTURAL PROPOSAL ONLY — NOT ACTIVE CODE**  
+> This document represents an exploratory draft proposal. Do not implement without prior design approval.
+
 ## 1. Executive Summary
 Currently, the system employs a **Strict Tri-tier Schema** with predefined metadata fields (price, color, size, etc.). While stable, this limits merchants who use custom Shopify Metafields for specific business logic (e.g., "Fabric Density," "Sustainability Rating," or "Internal Warehouse Zone"). 
 

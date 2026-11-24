@@ -2,47 +2,72 @@
 ## Project Overview & Technical Vision
 
 ### 1. The Vision
-The **Unified Shopify Recommendation Engine** is a next-generation AI-driven platform designed to provide "intelligent" product discovery and personalization for any Shopify store. Unlike traditional keyword-based systems, this engine uses **Vector-Based Semantic Search** to understand the *meaning* and *intent* behind products and customer behavior.
+The **Unified Shopify Recommendation Engine** is an enterprise-grade AI discovery and personalization platform engineered for Shopify stores. The system pairs the speed of instant lexical search with the intelligence of vector-based deep learning, using a **Dual-Engine Architecture**:
+
+1. **Instant Search (Meilisearch):** Lightning-fast (<10ms), typo-tolerant keyword search, search-as-you-type, and real-time faceted catalog filtering.
+2. **Intelligent Personalization & Discovery (Qdrant + Google GenAI):** High-dimensional vector similarity for weighted shopper interaction history, product-to-product similarities, and "Complete the Look" complementary matching.
+
+---
 
 ### 2. Core Capabilities
-The system provides three primary entry points for merchants to enhance their store's user experience:
+The platform provides merchants with three high-performance storefront capabilities:
 
-*   **Semantic Search:** Allows customers to find products based on concepts and descriptions rather than exact keyword matches. Enhanced with **Two-Stage Retrieval (Neural Reranking)** for industry-leading precision.
-*   **Similar Products:** Automatically identifies and displays products that are conceptually related to the one a customer is currently viewing.
-*   **Personalized Recommendations:** Generates a unique list of products for every visitor based on their specific interaction history (Views, Cart Additions, and Purchases).
-
----
-
-### 3. Two-Stage Retrieval: High Precision Funnel
-To overcome the "blurriness" of traditional vector searches, the engine implements a high-precision funnel:
-
-1.  **Stage 1: Fast Retrieval (The Net):** Qdrant retrieves the Top 50 candidates in <20ms using Jina AI embeddings.
-2.  **Stage 2: Neural Reranking (The Judge):** Jina Reranker v2 performs a deep linguistic comparison between the query and the top candidates to ensure the #1 result is the most relevant.
-3.  **Final Step: Diversity Logic (MMR):** The top reranked items are filtered for variety to avoid showing repetitive products.
+*   **Storefront Search:** Typo-tolerant catalog search with instant prefix matching, attribute filtering (price, color, size, availability), and deterministic ranking.
+*   **Similar Products:** Identifies and displays conceptually and stylistically related items based on a target product's 768-dimensional Google GenAI vector representation.
+*   **Personalized Recommendations:** Generates unique product recommendations for every shopper by computing a weighted intent vector from customer interactions (Purchases: 5.0x, Cart Additions: 3.0x, Views: 1.0x).
+*   **Complementary Products ("Complete the Look"):** Discovers cross-category complementary accessories and pairings while avoiding category redundancy.
+*   **Catalog Diversity (MMR):** Employs Maximal Marginal Relevance locally in NumPy to ensure recommendation carousels are varied and avoid repetitive items.
 
 ---
 
-### 4. How It Works: The "Tri-tier" Schema
-To ensure maximum performance and logical separation of concerns, the system uses a **Tri-tier Structured Design**.
+### 3. Dual-Engine Architecture: Best Tool for the Job
+Rather than forcing one database to handle conflicting query patterns, the platform cleanly delegates responsibilities:
+
+```mermaid
+graph TD
+    Storefront[Shopify Storefront] --> API[FastAPI Application]
+
+    subgraph Search_Domain [Search Domain: Meilisearch]
+        API -->|POST /search - Typo-tolerant keyword search| Meili[(Meilisearch Engine)]
+        Meili -->|<10ms Response| Storefront
+    end
+
+    subgraph Recommendation_Domain [Recommendation Domain: Qdrant]
+        API -->|POST /recommend - Weighted Intent Vectors| Qdrant[(Qdrant Vector DB)]
+        API -->|POST /similar - Product Vector Similarity| Qdrant
+        API -->|POST /complementary - Cross-Category Grouping| Qdrant
+        Qdrant -->|<40ms Response| Storefront
+    end
+
+    subgraph AI_Embeddings [Embedding Layer: LangChain + Google GenAI]
+        Ingest[Sync Service] -->|gemini-embedding-001| GoogleEmbed[Google Generative AI]
+        GoogleEmbed -->|768-dim Text Vectors| Ingest
+    end
+```
+
+---
+
+### 4. Data Modeling: The Tri-Tier Schema Standard
+To guarantee multi-tenant security and high performance, all product data follows a structured tri-tier design:
 
 #### A. Core Identity
-*   `store_id`: The mandatory partition key for tenant isolation.
-*   `product_id`: The unique identifier for the product within a store.
+*   `store_id`: Mandatory tenant partition key. Guarantees absolute data separation across stores.
+*   `product_id`: Unique identifier for the product within the merchant's catalog.
 
-#### B. Search Core (Top-level Vector Basis)
-These fields define the "Digital Fingerprint" of the product and are used to generate the **Product Vector** via Jina AI.
+#### B. Search Core (Text Vector Basis)
+Textual attributes vectorized into a 768-dimensional space via Google GenAI (`gemini-embedding-001`):
 *   `title`, `description`, `brand`, `category`, and `tags`.
 
 #### C. Commerce Metadata (Nested Filter Basis)
-Attributes used for business logic, filtering, and real-time state management are grouped into a nested `metadata` object. This ensures the Search Core remains clean.
+Structured attributes used for real-time storefront filtering without cluttering the search core:
 *   **Numeric:** `price`, `discount`, `rating`, `weight`.
-*   **Categorical:** `color`, `size`, `material`, `gender`, `season`, `collection`.
+*   **Categorical:** `color`, `size`, `material`, `gender`, `age_group`, `season`, `collection`.
 *   **State:** `is_available`.
 
 ---
 
-### 4. Technical Architecture Highlights
-*   **Nested Indexing:** Qdrant utilizes native nested payload indexing (e.g., `metadata.price`) for sub-millisecond filtering.
-*   **Weighted User Intent:** Calculates a **"User Interest Vector"** by weighting interactions (Purchased: 5.0, Cart: 3.0, Viewed: 1.0).
-*   **High Performance:** Built on **FastAPI** and **Qdrant**, optimized for real-time storefront environments.
-*   **Tenant Isolation:** Strict data separation using mandatory partition keys.
+### 5. Architectural Highlights
+*   **Google GenAI Embeddings:** Powered by `models/gemini-embedding-001` via `langchain-google-genai`, configured with 768 output dimensions to match the Qdrant schema natively.
+*   **Sub-10ms Storefront Search:** Direct Meilisearch querying without blocking external LLM hops or neural reranker latency.
+*   **Multi-tenant Isolation:** Enforced via mandatory `store_id` partition keys across both Qdrant and Meilisearch.
+*   **Unified Dual-Write Ingestion:** A single `/sync/{store_id}/products` endpoint synchronizes catalog updates to both search and vector stores in parallel.

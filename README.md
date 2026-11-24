@@ -1,17 +1,70 @@
 # Unified Shopify Recommendation Engine
 
-An AI-driven product discovery and personalization platform for Shopify, powered by vector-based semantic search. This engine utilizes deep learning to understand product semantics and customer intent, delivering highly relevant results compared to traditional keyword-based systems.
+An AI-driven product discovery and personalization platform for Shopify, powered by a **Dual-Engine Architecture**: **Meilisearch** for instant, typo-tolerant storefront keyword search, and **Qdrant** paired with **Google Generative AI embeddings** for personalized vector recommendations.
 
 ---
 
 ## Core Capabilities
 
-- **Semantic Search:** Enables product discovery based on conceptual meaning and natural language descriptions. [View API Specs](00_docs/api_endpoints.md#semantic-search)
-- **Similarity Discovery:** Identifies conceptually related items based on a target product's high-dimensional vector representation. [View API Specs](00_docs/api_endpoints.md#similar-products)
-- **Personalized Recommendations:** Generates unique product suggestions for every visitor by processing weighted interaction history. [View API Specs](00_docs/api_endpoints.md#personalized-recommendations)
-- **Complementary Products:** Implements "Complete the Look" logic to find items from different categories.
-- **Diversity Re-ranking:** Employs Maximal Marginal Relevance (MMR) to ensure a diverse selection of recommendations.
-- **Tenant Isolation:** Enforces strict data separation via mandatory partition keys.
+- **Instant Storefront Search (<10ms):** Sub-10ms prefix search, typo tolerance, and faceted filtering powered by Meilisearch. [View API Specs](00_docs/api_endpoints.md#1-storefront-search)
+- **Personalized Recommendations:** Computes a weighted "User Interest Vector" from customer interaction history (Purchases: 5x, Cart: 3x, Views: 1x). [View API Specs](00_docs/api_endpoints.md#2-personalization--recommendation-engine-recommend)
+- **Similar Products:** Discovers stylistically related items based on 768-dimensional Google GenAI vectors in Qdrant. [View API Specs](00_docs/api_endpoints.md#similar-products)
+- **Complementary Products ("Complete the Look"):** Cross-category vector matching to recommend complementary pairings (e.g., matching a blazer with chinos and shoes).
+- **Diversity Re-Ranking (MMR):** Employs Maximal Marginal Relevance locally via NumPy to prevent repetitive recommendation carousels.
+- **Tenant Isolation:** Enforces strict data separation via mandatory `store_id` partition keys across all engines.
+
+---
+
+## Architecture Overview
+
+```mermaid
+graph TD
+    subgraph Shopify_Store [Shopify Storefront & Admin]
+        Store[Merchant / Shopper]
+    end
+
+    subgraph FastAPI_Application [FastAPI Application]
+        Sync[Sync API]
+        Search[Search API]
+        Recommend[Recommend API]
+        Indexer[Indexer Service]
+        Discovery[Discovery Service]
+        Recommender[Recommender Service]
+        Embeddings[Embedding Service: LangChain]
+    end
+
+    subgraph Search_Engine [Search Engine: Meilisearch]
+        Meili[(Meilisearch Catalog Index)]
+    end
+
+    subgraph Vector_DB [Vector Database: Qdrant]
+        Collection[(Qdrant Shared Collection)]
+        TenantIndex[[Tenant Partition Key: store_id]]
+    end
+
+    subgraph External_AI [External AI Services]
+        GoogleAI((Google GenAI API: gemini-embedding-001))
+    end
+
+    Store -->|Ingest Catalog| Sync
+    Store -->|Keyword Search| Search
+    Store -->|Interaction History| Recommend
+
+    Sync --> Indexer
+    Search --> Discovery
+    Recommend --> Recommender
+
+    Indexer -->|Batch Vectorization| Embeddings
+    Embeddings -->|Async REST aembed_documents| GoogleAI
+    Indexer -->|Sync Search Documents| Meili
+    Indexer -->|Upsert Vectors & Payload| Collection
+
+    Discovery -->|Faceted Text Search| Meili
+    Discovery -->|Similar & Complementary Queries| Collection
+    Recommender -->|Weighted Intent Vector + MMR| Collection
+
+    Collection --- TenantIndex
+```
 
 ---
 
@@ -19,124 +72,12 @@ An AI-driven product discovery and personalization platform for Shopify, powered
 
 For detailed technical specifications and architectural deep dives, refer to the following:
 
-- **[Project Overview](00_docs/project_overview.md):** High-level vision and core capabilities.
-- **[System Architecture](00_docs/system_arch.md):** Deep dive into components, ingestion pipelines, and personalization logic.
-- **[API Endpoint Specifications](00_docs/api_endpoints.md):** Detailed request/response schemas for all service endpoints.
+- **[Project Overview](00_docs/project_overview.md):** High-level vision and dual-engine capabilities.
+- **[System Architecture](00_docs/system_arch.md):** Deep dive into components, dual-write ingestion, and personalization math.
+- **[API Endpoint Specifications](00_docs/api_endpoints.md):** Complete request/response schemas for all service endpoints.
 - **[Architectural Diagrams](00_docs/diagrams.md):** Sequence and component diagrams illustrating system flows.
 - **[Coding Standards](00_docs/coding_standards.md):** Guidelines for contributors and maintainers.
-
----
-
-## System Architecture
-
-The microservice architecture is built on FastAPI and optimized for real-time storefront personalization using Qdrant and Jina AI.
-
-```mermaid
-graph TD
-    subgraph Shopify_Store [Shopify Storefront/Admin]
-        Store[Merchant/Shopper]
-    end
-
-    subgraph FastAPI_Application [FastAPI Application]
-        Sync[Sync API]
-        Search[Search API]
-        Recommend[Recommend API]
-        QService[Qdrant Service]
-        EService[Embedding Service]
-    end
-
-    subgraph Qdrant_VDB [Qdrant Vector Database]
-        Collection[(Shared Collection)]
-        MetaIndex[[Nested Metadata Index]]
-        TenantIndex[[Tenant Index: store_id]]
-    end
-
-    subgraph External_Services [AI Services]
-        Jina((Jina AI API))
-    end
-
-    Store -->|Ingest| Sync
-    Store -->|Query| Search
-    Store -->|History| Recommend
-
-    Sync -->|Vectorize| EService
-    Sync -->|Upsert| QService
-    
-    Search -->|Vectorize| EService
-    Search -->|Filter| QService
-    
-    Recommend -->|Weighted| QService
-    
-    EService -->|REST| Jina
-    QService -->|gRPC/REST| Collection
-    Collection --- MetaIndex
-    Collection --- TenantIndex
-```
-
----
-
-## Data Modeling: The Tri-tier Schema Standard
-
-To maintain high performance and logical separation of concerns, the system employs a structured tri-tier data design:
-
-1.  **Core Identity:** Mandatory identifiers including `store_id` (partition key) and `product_id`.
-2.  **Search Core:** Textual fields (`title`, `description`, `brand`, `category`, and `tags`) vectorized into a 768-dimensional space via Jina AI.
-3.  **Commerce Metadata:** A nested `metadata` object containing attributes used for real-time filtering (price, color, size, material, availability).
-
-### Standardized Ingestion Pipeline
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Merchant
-    participant API as FastAPI (Sync)
-    participant Jina as Jina AI (Embeddings)
-    participant Qdrant as Qdrant VDB
-
-    Merchant->>API: POST /sync (Tri-tier JSON)
-    Note over API: Extract Search Core (Title, Brand, Cat, Tags)
-    API->>Jina: Request 768-dim Vectors
-    Jina-->>API: Returning Embeddings
-    Note over API: Map Commerce Metadata to nested object
-    API->>Qdrant: Upsert Points (Vector + Nested Payload)
-    Qdrant-->>API: Success
-    API-->>Merchant: SyncResponse (Count)
-```
-
----
-
-## Personalization Logic: Weighted User Intent
-
-The system calculates a "User Interest Vector" by applying weights to customer interactions within the product vector space:
-- **Purchased:** 5.0x Weight
-- **Cart:** 3.0x Weight
-- **Viewed:** 1.0x Weight
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Shopper
-    participant API as FastAPI (Recommend)
-    participant QService as Qdrant Service
-    participant Qdrant as Qdrant VDB
-
-    Shopper->>API: POST /recommend (User History)
-    API->>QService: get_personalized_recommendations()
-    
-    rect rgb(240, 240, 240)
-        Note over QService: Step 1: ID Validation
-        QService->>Qdrant: retrieve(IDs)
-        Qdrant-->>QService: Existing Points
-    end
-
-    rect rgb(240, 240, 240)
-        Note over QService: Step 2: Apply Weights
-    end
-    
-    QService->>Qdrant: recommend(Weighted Positive IDs + Filters)
-    Qdrant-->>QService: Scored Matches
-    QService-->>API: Results
-    API-->>Shopper: JSON Suggestions
-```
+- **[Merchant Guide](00_docs/guide.md):** Data quality guidelines for Shopify merchants.
 
 ---
 
@@ -145,64 +86,68 @@ sequenceDiagram
 Environment variables should be configured in an `app/.env` file:
 
 ```env
-# Qdrant Configuration
+# Qdrant Vector Database
 QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=your_qdrant_key
+QDRANT_API_KEY=your_qdrant_api_key_here
 COLLECTION_NAME=Shopify-recommendation-unified
 
-# Jina AI Configuration
-JINA_API_KEY=your_jina_key
-JINA_EMBEDDING_URL=https://api.jina.ai/v1/embeddings
-JINA_EMBEDDING_MODEL=jina-embeddings-v2-base-en
+# Meilisearch (Storefront Search)
+MEILI_URL=http://localhost:7700
+MEILI_API_KEY=your_meilisearch_api_key_here
+
+# Google Gemini AI (LangChain Embeddings)
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001
 
 # Admin Configuration
-ADMIN_API_KEY=your_admin_secret
+ADMIN_API_KEY=admin_secret_key
 
 # Recommendation Weights
 WEIGHT_VIEW=1.0
 WEIGHT_CART=3.0
 WEIGHT_PURCHASE=5.0
+
+# Rate Limiting (Tenant-Only)
+RATE_LIMIT_STOREFRONT=300/minute
+RATE_LIMIT_SYNC=20/minute
+
+# System Configuration
+VECTOR_DIMENSION=768
+TOP_K=10
 ```
 
 ---
 
-## Installation and Setup
+## Installation & Setup
 
-1.  **Clone Repository:**
-    ```bash
-    git clone https://github.com/your-repo/dd-shopify-recommendation-unified.git
-    cd dd-shopify-recommendation-unified/app
-    ```
+1. **Clone Repository:**
+   ```bash
+   git clone https://github.com/your-repo/dd-shopify-recommendation-unified.git
+   cd dd-shopify-recommendation-unified/app
+   ```
 
-2.  **Environment Setup:**
-    ```bash
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
-    ```
+2. **Environment Setup:**
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-3.  **Execute Service:**
-    ```bash
-    python3 main.py
-    ```
+3. **Initialize Indexes (First-time setup):**
+   ```bash
+   python migrate_indexes.py
+   ```
 
-4.  **Qdrant Keep-Alive / Testing Script:**
-    If your Qdrant instance goes down or becomes inactive (e.g., due to cloud provider cold starts or inactivity timeouts), you can run the ping utility to wake it up and test the vector similarity search path:
-    ```bash
-    python ping_qdrant.py
-    ```
-    This script automatically retrieves a sample product vector from your database and queries Qdrant for similar items. You can also target a specific store or product:
-    ```bash
-    python ping_qdrant.py --store-id <store_id> --product-id <product_id> --limit 5
-    ```
+4. **Run Application:**
+   ```bash
+   python main.py
+   ```
 
-5.  **API Documentation:**
-    Interactive Swagger documentation is available at `/docs` relative to the host address. For full documentation of all sync and search endpoints, see the [API Endpoint Specifications](00_docs/api_endpoints.md).
+5. **Qdrant Keep-Alive / Testing Utility:**
+   You can run the keep-alive script to verify vector database connectivity and similarity retrieval:
+   ```bash
+   python ping_qdrant.py --store-id <store_id> --product-id <product_id> --limit 5
+   ```
 
----
-
-## Security and Compliance
-
-- **Multi-tenant Isolation:** Every request is strictly scoped by `store_id`. Payload filters are automatically prefixed and applied to the tenant partition.
-- **Administrative Access:** Sensitive operations, including global metrics and store-level data deletion, require the `X-Admin-Token` header for authentication.
-- **Rate Limiting:** Protects computational resources through tenant-based limits (300 requests/minute for storefront, 20 requests/minute for synchronization).
+6. **Interactive API Documentation:**
+   Swagger UI is available at `http://localhost:8000/docs`.

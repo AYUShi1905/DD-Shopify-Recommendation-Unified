@@ -6,100 +6,89 @@ This guide outlines how to ensure your store delivers the best possible AI-drive
 
 ## 1. The “Digital Fingerprint”: What the AI Needs to See
 
-Unlike traditional search engines that rely on exact keyword matches, our AI understands the *meaning* behind your products. To do this effectively, it creates a **Digital Fingerprint** using your core product data.
+Unlike traditional keyword-only search, our engine creates a high-dimensional **Digital Fingerprint** using Google Generative AI embeddings (`gemini-embedding-001`) based on your core product data:
 
 ### Advisable (The “Gold Standard”)
 
-* **Title:** Use clear, descriptive names.
-  Example: “Men’s Lightweight Waterproof Trail Runner” is far better than “Trail Shoe v2.”
+* **Title:** Use clear, descriptive names.  
+  *Example:* “Men’s Lightweight Waterproof Trail Runner” is far better than “Trail Shoe v2.”
 
-* **Description:** Provide at least 2–3 sentences.
-  Include materials, use cases, and unique selling points. The AI uses this to identify conceptual matches.
+* **Description:** Provide at least 2–3 sentences.  
+  Include materials, use cases, cut/fit, and unique selling points. The AI uses this text to identify conceptual and aesthetic matches.
 
-* **Category & Brand:** Ensure accuracy.
+* **Category & Brand:** Ensure accuracy.  
   These help the AI understand context (e.g., distinguishing “Apple” the fruit from “Apple” the tech brand).
 
-* **Tags:** Add stylistic or functional attributes not covered in the title.
-  Examples: “minimalist,” “vintage,” “eco-friendly.”
+* **Tags:** Add stylistic or functional attributes not covered in the title.  
+  *Examples:* “minimalist,” “vintage,” “eco-friendly,” “water-resistant.”
 
 ### Required (Minimum Criteria)
 
 * Every product must include:
-
   * A **Title**
-  * A **unique Product ID**
-    Without these, the product cannot be indexed or tracked.
+  * A **unique Product ID**  
+    Without these, the product cannot be indexed into search or vector databases.
 
 ---
 
 ## 2. Commerce Metadata: Powering Smart Filters
 
-Metadata doesn’t define *what* a product is—it controls *when* and *how* it appears.
+Metadata doesn’t define *what* a product is—it controls *when* and *how* it appears in search and recommendation carousels:
 
-* **Price & Availability:** Essential for a good customer experience.
-  Avoid recommending out-of-stock or irrelevant price-range items.
-
-* **Attributes (Color, Size, Material):**
-  These enable precise filtering.
-  Example: “Show similar shoes, but only in Size 10.”
+* **Price & Availability:** Essential for a good customer experience. Avoid recommending out-of-stock items or items far outside the customer's budget.
+* **Attributes (Color, Size, Material, Gender):** These enable precise storefront filtering (e.g., “Show similar shoes, but only in Size 10 and Navy”).
+* **Standardized Units:** Ensure weights and sizes follow consistent units (e.g., all sizes in US/EU standard notation).
 
 ---
 
-## 3. Advanced Search: Two-Stage Retrieval
-The system uses a high-precision **Two-Stage Funnel** for search queries to ensure your customers find exactly what they are looking for.
+## 3. Storefront Search: Instant & Typo-Tolerant (Meilisearch)
 
-* **Stage 1: Fast Recall:** The AI quickly scans your entire catalog to find the top 50 matches.
-* **Stage 2: Neural Reranking:** A secondary, more powerful AI (Cross-Encoder) re-evaluates those 50 items to solve "linguistic traps" like:
-    * **Negations:** "Cotton but NOT blue" will correctly hide blue cotton items.
-    * **Fine Details:** Distinguishing between "Waterproof" and "Water-resistant."
-    * **Complex Queries:** Handling long, natural language sentences from customers.
+The search bar is powered directly by **Meilisearch**, delivering instant (<10ms) responses:
 
-*Merchant Tip:* To get the most out of the Reranker, ensure your **Descriptions** are detailed, as the Reranker looks at the full text to make its final decision.
+* **Typo Tolerance:** Customers can misspell words (e.g., "dnm jaket" or "nikke sneakers"), and the search engine will still return the intended products.
+* **Search-as-you-Type:** Results update dynamically with each keystroke as prefix matching kicks in.
+* **Faceted Filtering:** Combine free-text queries with attribute filters (e.g., `query="running shoes"` + `price: {max: 100}` + `is_available: true`).
 
 ---
 
-## 4. User Interactions: The Engine of Personalization
+## 4. User Interactions: The Engine of Personalization (Qdrant)
 
-The system learns customer preferences by analyzing behavior using a weighted model:
+The system learns individual customer preferences in real time by analyzing behavior using a weighted intent model:
 
-* **Purchase (Weight: 5.0):** Strongest signal of intent
-* **Add to Cart (Weight: 3.0):** High interest or consideration
-* **View (Weight: 1.0):** General interest
+* **Purchase (Weight: 5.0x):** Strongest signal of intent and customer taste.
+* **Add to Cart (Weight: 3.0x):** High interest and strong consideration.
+* **View (Weight: 1.0x):** General interest or browsing behavior.
 
-As more interactions are tracked, the **User Interest Vector** evolves to better reflect individual preferences.
+As more interactions are recorded, the **User Interest Vector** in Qdrant evolves to reflect the customer's individual aesthetic and functional preferences.
 
 ---
 
-## 4. Why You Might Get “Bad” Recommendations
+## 5. Why You Might Get “Bad” Recommendations (Troubleshooting)
 
-If recommendations appear irrelevant or repetitive, it’s usually due to one of these common data issues:
+If recommendations appear irrelevant or repetitive, it is usually due to one of these common catalog issues:
 
 ### A. The “Thin Content” Trap
-
-* **Cause:** Titles are vague (e.g., “SKU-9921”) and descriptions are missing
-* **Effect:** The AI lacks meaningful context and returns broad or random matches
+* **Cause:** Titles are vague (e.g., “SKU-9921”) and descriptions are empty or missing.
+* **Effect:** The AI lacks meaningful context and returns broad or seemingly random matches.
 
 ### B. The “Cold Start” Problem
-
-* **Cause:** New store or new product with no interaction data
-* **Effect:** Recommendations remain generic until user activity is recorded
+* **Cause:** New store or newly launched product with zero shopper interaction history.
+* **Effect:** Recommendations remain broad until views and cart events are tracked.
 
 ### C. The “Narrow Catalog” Cluster
+* **Cause:** Very limited or highly repetitive product range (e.g., only selling black socks).
+* **Effect:** Difficulty generating diverse recommendations.  
+  *(Tip: MMR diversity penalty helps, but requires catalog variety to be effective.)*
 
-* **Cause:** Very limited or highly similar product range
-* **Effect:** Difficulty generating diverse recommendations
-  (Note: MMR diversity helps, but requires variety to work effectively.)
-
-### D. Stale Data
-
-* **Cause:** Outdated product metadata (price, stock, etc.)
-* **Effect:** Inaccurate recommendations (e.g., wrong price or unavailable items)
+### D. Stale Stock / Price Data
+* **Cause:** Inactive sync jobs leaving out-of-stock items marked as available.
+* **Effect:** Inaccurate recommendations (e.g., recommending unavailable sizes or outdated prices).
 
 ---
 
-## 5. Summary Checklist for Merchants
+## 6. Summary Checklist for Merchants
 
-* [ ] Are my product titles clear and descriptive?
-* [ ] Do my key products have rich, detailed descriptions?
-* [ ] Is availability updated in real time?
-* [ ] Am I correctly tracking views, cart additions, and purchases?
+* [ ] Are product titles clear, specific, and descriptive?
+* [ ] Do products have rich descriptions detailing materials and use cases?
+* [ ] Is stock availability (`is_available`) synced in real time?
+* [ ] Are shopper views, cart additions, and purchases being reported to `/recommend`?

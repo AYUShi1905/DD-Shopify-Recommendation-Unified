@@ -1,5 +1,9 @@
 # Future Proposal: Tenant Isolation & Scaling Strategies
 
+> [!WARNING]
+> **ARCHITECTURAL PROPOSAL ONLY — NOT ACTIVE CODE**  
+> This document represents an exploratory draft proposal. Do not implement without prior design approval.
+
 ## 1. Executive Summary
 As the platform scales from dozens to thousands of merchants, the "Shared Collection" architecture (current) will face pressure from **Index Explosion** and **Resource Contention**. This proposal evaluates the move toward **Isolated Collections (Collection-per-Tenant)** and a **Hybrid Tiered Strategy** to ensure high-performance search and personalization at any scale.
 

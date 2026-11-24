@@ -1,44 +1,63 @@
 # API Endpoint Specifications
 
-This document outlines the available endpoints for the **Unified Shopify Recommendation Engine**.
+This document outlines the active, unified API endpoints for the **Unified Shopify Recommendation Engine**.
+
+---
 
 ## 1. Data Synchronization (`/sync`)
-Endpoints for managing the product catalog and store lifecycle.
+Endpoints for managing product catalogs, tenant partitions, and store lifecycles.
 
 ### Upsert Products
-`POST /sync/{store_id}/products`
+Synchronizes products into both Meilisearch (for text search) and Qdrant (for vector recommendations).
 
-**Payload (Tri-tier Schema):**
+* **Method:** `POST`
+* **Path:** `/sync/{store_id}/products`
+* **Rate Limit:** 20 requests / minute per store
+
+**Request Body (Tri-Tier Schema):**
 ```json
 [
   {
     "product_id": "UT-001",
     "title": "Maverick Denim Jacket",
-    "description": "Classic denim...",
+    "description": "Classic vintage denim jacket crafted from heavyweight indigo cotton.",
     "brand": "Urban Threadworks",
     "category": "Outerwear",
-    "tags": ["denim", "vintage"],
+    "tags": ["denim", "vintage", "jacket", "winter"],
     "metadata": {
-      "price": 89.50,
-      "color": "Indigo",
-      "size": "L",
+      "price": [89.50],
+      "discount": 10.0,
+      "rating": 4.8,
+      "weight": [1.2],
+      "color": ["Indigo", "Dark Blue"],
+      "size": ["M", "L", "XL"],
+      "material": ["Cotton", "Denim"],
+      "gender": ["Men", "Unisex"],
+      "season": ["Fall", "Winter"],
+      "collection": ["Vintage Heritage"],
       "is_available": true
     }
   }
 ]
 ```
 
-**Response:**
+**Response (`SyncResponse`):**
 ```json
 {
   "status": "success",
-  "message": "Successfully synced 1 products",
+  "message": "Successfully synced 1 products (Dual-Write Active)",
   "count": 1
 }
 ```
 
-### Delete Product
-`DELETE /sync/{store_id}/products/{product_id}`
+---
+
+### Delete Single Product
+Removes a specific product from both Meilisearch and Qdrant.
+
+* **Method:** `DELETE`
+* **Path:** `/sync/{store_id}/products/{product_id}`
+* **Rate Limit:** 20 requests / minute per store
 
 **Response:**
 ```json
@@ -49,154 +68,186 @@ Endpoints for managing the product catalog and store lifecycle.
 }
 ```
 
-### Delete Store Data
-`DELETE /sync/{store_id}/delete-store`
+---
 
-**Security:**
-* Requires `X-Admin-Token` header for authentication.
-* Rate limited to 20 requests per minute.
+### Delete Entire Store Data
+Secure administrative removal of all product documents and points for a tenant across both engines.
+
+* **Method:** `DELETE`
+* **Path:** `/sync/{store_id}/delete-store`
+* **Security:** Requires `X-Admin-Token` header.
+* **Rate Limit:** 20 requests / minute per store
 
 **Response:**
 ```json
 {
   "status": "success",
-  "message": "Store 'store_name' data has been completely removed.",
+  "message": "Store 'store_demo' data has been completely removed from all engines.",
   "count": 0
 }
 ```
 
-### Get Store Stats
-`GET /sync/{store_id}/stats`
+---
 
-**Response:**
+### Get Store Stats
+Returns high-level statistics for a specific merchant store.
+
+* **Method:** `GET`
+* **Path:** `/sync/{store_id}/stats`
+
+**Response (`StoreStatsResponse`):**
 ```json
 {
-  "store_id": "store_test_A",
+  "store_id": "store_demo",
   "product_count": 150,
   "status": "active"
 }
 ```
 
-### Debug Products (Development)
-`POST /sync/{store_id}/debug`
+---
 
-**Payload:**
+### Debug Products (Development Only)
+Fetches raw Qdrant points including payload attributes and vector previews.
+
+* **Method:** `POST`
+* **Path:** `/sync/{store_id}/debug`
+
+**Request Body:**
 ```json
 {
   "product_ids": ["UT-001", "UT-002"]
 }
 ```
 
-**Response:**
-Returns raw Qdrant points containing payload and internal metadata for the requested IDs.
-
 ---
 
-## 2. Discovery Engine (`/search`)
-High-performance endpoints for storefront integration.
+## 2. Storefront Search Engine (`/search`)
 
-### Semantic Search
-`POST /search/{store_id}`
+### Storefront Search
+High-performance text search powered directly by Meilisearch with typo tolerance, instant prefix search, and faceted filtering.
 
-**Input:**
+* **Method:** `POST`
+* **Path:** `/search/{store_id}`
+* **Rate Limit:** 300 requests / minute per store
+
+**Request Body (`SearchRequest`):**
 ```json
 {
-  "query_text": "Vintage blue denim jackets",
+  "query_text": "blue denim jacket",
   "filters": {
-    "price": {"min": 50, "max": 150},
+    "price": { "min": 50, "max": 150 },
+    "color": ["Indigo", "Blue"],
     "is_available": true
   },
-  "limit": 10,
-  "diversity_penalty": 0.3,
-  "rerank": true
+  "limit": 10
 }
 ```
 
-**Response:**
+**Response (`SearchResponse`):**
 ```json
 {
   "status": "success",
   "results": [
-    { "product_id": "UT-001", "score": 0.892 },
-    { "product_id": "UT-045", "score": 0.845 }
+    { "product_id": "UT-001", "score": 1.0 },
+    { "product_id": "UT-045", "score": 0.88 }
   ]
 }
 ```
+
+---
 
 ### Similar Products
-`POST /search/{store_id}/similar/{product_id}`
+Discovers items similar to a target product using high-dimensional Google GenAI vector representations in Qdrant with self-exclusion.
 
-**Input:**
+* **Method:** `POST`
+* **Path:** `/search/{store_id}/similar/{product_id}`
+* **Rate Limit:** 300 requests / minute per store
+
+**Request Body (`SimilarRequest`):**
 ```json
 {
-  "filters": { "is_available": true },
+  "filters": {
+    "is_available": true
+  },
   "limit": 5,
-  "diversity_penalty": 0.0
+  "diversity_penalty": 0.2
 }
 ```
 
-**Response:**
+**Response (`SearchResponse`):**
 ```json
 {
   "status": "success",
   "results": [
-    { "product_id": "UT-002", "score": 0.954 },
-    { "product_id": "UT-009", "score": 0.912 }
+    { "product_id": "UT-002", "score": 0.942 },
+    { "product_id": "UT-019", "score": 0.891 }
   ]
 }
 ```
 
 ---
 
-## 3. Personalization Engine (`/recommend`)
+## 3. Personalization & Recommendation Engine (`/recommend`)
 
 ### Personalized Recommendations
-`POST /recommend/{store_id}`
+Calculates a weighted **User Interest Vector** from customer history (Purchased: 5x, Cart: 3x, Viewed: 1x) and returns personalized items with optional MMR diversity re-ranking.
 
-**Input:**
+* **Method:** `POST`
+* **Path:** `/recommend/{store_id}`
+* **Rate Limit:** 300 requests / minute per store
+
+**Request Body (`RecommendRequest`):**
 ```json
 {
-  "viewed_ids": ["UT-001", "UT-002"],
-  "added_to_cart_ids": ["UT-003"],
-  "purchased_ids": ["UT-004"],
+  "viewed_ids": ["UT-001", "UT-005"],
+  "added_to_cart_ids": ["UT-010"],
+  "purchased_ids": ["UT-020"],
   "filters": {
     "is_available": true
   },
   "limit": 10,
-  "diversity_penalty": 0.5
+  "diversity_penalty": 0.3
 }
 ```
 
-**Response:**
+**Response (`SearchResponse`):**
 ```json
 {
   "status": "success",
   "results": [
-    { "product_id": "UT-010", "score": 0.887 },
-    { "product_id": "UT-015", "score": 0.864 }
+    { "product_id": "UT-033", "score": 0.874 },
+    { "product_id": "UT-041", "score": 0.852 }
   ]
 }
 ```
 
-### Complementary Products ("Complete the Look")
-`POST /recommend/{store_id}/complementary/{product_id}`
+---
 
-**Input:**
+### Complementary Products ("Complete the Look")
+Discovers items from different categories to complete an outfit or collection using category-grouped vector queries.
+
+* **Method:** `POST`
+* **Path:** `/recommend/{store_id}/complementary/{product_id}`
+* **Rate Limit:** 300 requests / minute per store
+
+**Request Body (`ComplementaryRequest`):**
 ```json
 {
-  "filters": {},
-  "limit": 3,
+  "filters": {
+    "is_available": true
+  },
+  "limit": 4,
   "diversity_penalty": 0.1
 }
 ```
 
-**Response:**
+**Response (`SearchResponse`):**
 ```json
 {
   "status": "success",
   "results": [
-    { "product_id": "UT-ACC-01", "score": 0.782 },
-    { "product_id": "UT-SHO-05", "score": 0.741 }
+    { "product_id": "UT-ACC-01", "score": 0.812 },
+    { "product_id": "UT-SHO-05", "score": 0.765 }
   ]
 }
 ```
@@ -205,17 +256,24 @@ High-performance endpoints for storefront integration.
 
 ## 4. Health & Monitoring (`/health`)
 
-### System Health
-`GET /health/`
+### Service Health Check
+Measures real-time connectivity and latency for Google GenAI embeddings and Qdrant segment health.
 
-**Response:**
+* **Method:** `GET`
+* **Path:** `/health/`
+
+**Response (`HealthResponse`):**
 ```json
 {
   "system": "healthy",
   "dependencies": {
+    "embedding": {
+      "status": "healthy",
+      "latency_ms": 42.5
+    },
     "jina_ai": {
       "status": "healthy",
-      "latency_ms": 124.5
+      "latency_ms": 42.5
     },
     "qdrant": {
       "status": "green",
@@ -228,8 +286,36 @@ High-performance endpoints for storefront integration.
 
 ---
 
-## 5. Tenant-Based Rate Limiting
-Enforced per **StoreID** to protect AI resources:
+## 5. System Administration (`/admin`)
 
-*   **Storefront Discovery (`/search`, `/recommend`):** 300 requests per minute.
-*   **Synchronization API (`/sync`):** 20 requests per minute.
+### Global System Metrics ("God View")
+Gathers aggregate metrics across the entire recommendation microservice.
+
+* **Method:** `GET`
+* **Path:** `/admin/stats`
+* **Security:** Requires `X-Admin-Token` header.
+
+**Response (`SystemStatsResponse`):**
+```json
+{
+  "system": {
+    "version": "2.0.0 (Dual-Engine)",
+    "status": "green",
+    "uptime_status": "healthy"
+  },
+  "collection_metrics": {
+    "name": "Shopify-recommendation-unified",
+    "total_points": 12500,
+    "indexed_vectors": 12500,
+    "segments_count": 6,
+    "optimizer_status": "ok"
+  },
+  "tenant_insight": {
+    "total_active_stores": 28,
+    "top_5_tenants": [
+      { "store_id": "store_alpha", "count": 2400 },
+      { "store_id": "store_beta", "count": 1850 }
+    ]
+  }
+}
+```

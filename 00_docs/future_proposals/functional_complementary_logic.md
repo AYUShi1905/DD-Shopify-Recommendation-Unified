@@ -1,5 +1,9 @@
 # Future Proposal: Functional Complementary Logic (The "Semantic Donut")
 
+> [!WARNING]
+> **ARCHITECTURAL PROPOSAL ONLY — NOT ACTIVE CODE**  
+> This document represents an exploratory draft proposal. Do not implement without prior design approval.
+
 ## 1. Executive Summary
 Current complementary recommendations rely on the `category` field to exclude substitutes (e.g., excluding other "Shoes" when looking at "Sneakers"). However, merchant category data is often inconsistent and ambiguous across different stores. This proposal introduces a **Vector-Based Functional Exclusion** strategy that identifies and filters out "Functional Redundancy" using semantic meaning rather than exact category names.
 
