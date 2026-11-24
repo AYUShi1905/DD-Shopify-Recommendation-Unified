@@ -28,6 +28,8 @@ async def get_personalized_recommendations(request: Request, store_id: str, reco
             diversity_penalty=recommend_request.diversity_penalty
         )
         return SearchResponse(status="success", results=results)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Personalized recommendation failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Recommendation engine failed.")

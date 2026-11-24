@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 async def verify_admin(x_admin_token: str):
     if not x_admin_token or x_admin_token != settings.ADMIN_API_KEY:
+        print(f"===================={x_admin_token}")
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid Admin Token")
 
 @router.post("/{store_id}/products", response_model=SyncResponse)
@@ -20,6 +21,7 @@ async def sync_products(request: Request, store_id: str, products: List[ProductU
     """
     Unified Ingestion Entry Point.
     Dual-writes product catalog to both Meilisearch (for instant search) and Qdrant (for vector recommendations).
+    Guarded by store onboarding check (HTTP 404).
     """
     try:
         count = await product_indexer.ingest_products(store_id, products)
@@ -28,6 +30,8 @@ async def sync_products(request: Request, store_id: str, products: List[ProductU
             message=f"Successfully synced {count} products (Dual-Write Active)", 
             count=count
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Sync API failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Data synchronization failed: {str(e)}")
@@ -41,6 +45,8 @@ async def delete_product(request: Request, store_id: str, product_id: str):
     try:
         await product_indexer.delete_product(store_id, product_id)
         return SyncResponse(status="success", message=f"Product {product_id} deleted")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Deletion API failed for {product_id} in {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Product deletion failed.")
@@ -72,6 +78,8 @@ async def get_store_stats(store_id: str):
     try:
         stats = await admin_service.get_store_stats(store_id)
         return StoreStatsResponse(**stats)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Stats API failed for {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve store statistics.")
@@ -91,6 +99,8 @@ async def delete_store(request: Request, store_id: str, x_admin_token: str = Hea
             status="success", 
             message=f"Store '{store_id}' data has been completely removed from all engines."
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Store deletion failed for {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to delete store data.")

@@ -1,21 +1,23 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field, ConfigDict
+from typing import List, Optional, Dict, Any, Union
 
 class ProductMetadata(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     # Numeric Attributes (Indexed as Range)
-    price: List[float] = Field(default_factory=list)
+    price: Optional[Union[float, List[float]]] = None
     discount: Optional[float] = None
     rating: Optional[float] = None
-    weight: List[float] = Field(default_factory=list)
+    weight: Optional[Union[float, List[float]]] = None
     
     # Variant / Physical Attributes (Indexed as Keyword)
-    color: List[str] = Field(default_factory=list)
-    size: List[str] = Field(default_factory=list)
-    material: List[str] = Field(default_factory=list)
-    gender: List[str] = Field(default_factory=list)
-    age_group: List[str] = Field(default_factory=list)
-    season: List[str] = Field(default_factory=list)
-    collection: List[str] = Field(default_factory=list)
+    color: Optional[Union[str, List[str]]] = None
+    size: Optional[Union[str, List[str]]] = None
+    material: Optional[Union[str, List[str]]] = None
+    gender: Optional[Union[str, List[str]]] = None
+    age_group: Optional[Union[str, List[str]]] = None
+    season: Optional[Union[str, List[str]]] = None
+    collection: Optional[Union[str, List[str]]] = None
     
     # State Attributes (Indexed as Boolean)
     is_available: bool = True
@@ -32,7 +34,7 @@ class ProductUpsert(BaseModel):
     tags: List[str]
     
     # 3. Commerce Metadata (Nested object for Filtering)
-    metadata: ProductMetadata
+    metadata: Union[ProductMetadata, Dict[str, Any]] = Field(default_factory=dict)
 
 class SyncResponse(BaseModel):
     status: str
@@ -112,8 +114,42 @@ class QdrantHealth(BaseModel):
 class DependenciesHealth(BaseModel):
     embedding: EmbeddingHealth
     qdrant: QdrantHealth
-    jina_ai: Optional[EmbeddingHealth] = None
 
 class HealthResponse(BaseModel):
     system: str
     dependencies: DependenciesHealth
+
+class BulkAttributeNormalizationRequest(BaseModel):
+    # Dynamic dictionary: { "attribute_name": ["val1", "val2", ...] }
+    attributes: Dict[str, List[str]]
+
+class BulkAttributeNormalizationResponse(BaseModel):
+    status: str
+    normalized_groups: Dict[str, Dict[str, List[str]]]
+
+class StoreOnboardRequest(BaseModel):
+    # Mapping of custom attribute name to type: "keyword", "float", "integer", "boolean"
+    custom_attributes: Optional[Dict[str, str]] = Field(default_factory=dict)
+
+class StoreOnboardResponse(BaseModel):
+    status: str
+    message: str
+    store_id: str
+    collection: str
+    filterable_attributes: List[str]
+
+class StoreAttributeRequest(BaseModel):
+    attribute_name: str
+    type: str = Field(description="One of: 'keyword', 'float', 'integer', 'boolean'")
+
+class StoreAttributeResponse(BaseModel):
+    status: str
+    message: str
+    store_id: str
+    attribute_name: str
+    type: str
+
+class StoreAttributesResponse(BaseModel):
+    store_id: str
+    collection: str
+    filterable_attributes: Dict[str, str]

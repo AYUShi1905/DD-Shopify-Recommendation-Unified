@@ -2,10 +2,13 @@ import logging
 import uuid
 import time
 from typing import List, Dict, Any, Optional
+from fastapi import HTTPException
 from qdrant_client.http import models as q_models
 from services.qdrant_base import QdrantBaseService
 from services.discovery import product_discovery
+from services.admin import admin_service
 from utils.filters import translate_filters
+from utils.tenant import get_tenant_collection_name
 from utils.mmr import calculate_mmr
 from core.config import settings
 
@@ -14,7 +17,8 @@ logger = logging.getLogger(__name__)
 class RecommenderService(QdrantBaseService):
     """
     Handles Personalized Recommendations using Qdrant Vector Recommendations
-    with Weighted User Intent (Purchased 5x, Cart 3x, Viewed 1x), Recency Decay, and MMR Diversity.
+    on store's isolated collection with Weighted User Intent (Purchased 5x, Cart 3x, Viewed 1x),
+    Recency Decay, and MMR Diversity.
     """
 
     async def get_personalized_recommendations(
@@ -28,9 +32,16 @@ class RecommenderService(QdrantBaseService):
         diversity_penalty: float = 0.0
     ) -> List[Dict[str, Any]]:
         """
-        Calculates a 'User Interest Vector' by weighting customer interactions in the vector space.
-        Uses Qdrant's RecommendQuery with AVERAGE_VECTOR strategy.
+        Calculates a 'User Interest Vector' by weighting customer interactions in the vector space
+        within the store's dedicated Qdrant collection.
         """
+        if not await admin_service.store_exists(store_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Store '{store_id}' is not onboarded. Call POST /admin/{store_id}/onboard first."
+            )
+
+        coll_name = get_tenant_collection_name(store_id)
         start_total = time.time()
         
         # 1. Deduplicate & Validate IDs
@@ -41,7 +52,7 @@ class RecommenderService(QdrantBaseService):
         # 2. Retrieve existing points to get their vectors
         existing_points = await product_discovery.get_points_by_ids(store_id, all_pids)
         if not existing_points:
-            logger.warning(f"None of the provided interaction IDs exist in store {store_id}")
+            logger.warning(f"None of the provided interaction IDs exist in store {store_id} ({coll_name})")
             return []
 
         existing_internal_ids = {str(p.id) for p in existing_points}
@@ -83,10 +94,10 @@ class RecommenderService(QdrantBaseService):
         fetch_limit = limit or settings.TOP_K
         query_limit = fetch_limit * 5 if apply_diversity else fetch_limit
 
-        # 5. Execute Recommendation via Qdrant
+        # 5. Execute Recommendation via Qdrant on store's isolated collection
         start_qdrant = time.time()
         results = await self.client.query_points(
-            collection_name=self.collection_name,
+            collection_name=coll_name,
             query=q_models.RecommendQuery(
                 recommend=q_models.RecommendInput(
                     positive=positive_ids,
@@ -113,21 +124,15 @@ class RecommenderService(QdrantBaseService):
             mmr_ms = (time.time() - start_mmr) * 1000
             total_ms = (time.time() - start_total) * 1000
             logger.info(
-                f"PERSONALIZED RECOMMENDATION (MMR): "
-                f"Store={store_id}, "
-                f"Qdrant={qdrant_ms:.2f}ms, "
-                f"MMR={mmr_ms:.2f}ms, "
-                f"Total={total_ms:.2f}ms"
+                f"PERSONALIZED RECOMMENDATION (MMR): Store={store_id} ({coll_name}), "
+                f"Qdrant={qdrant_ms:.2f}ms, MMR={mmr_ms:.2f}ms, Total={total_ms:.2f}ms"
             )
             return [{"product_id": pid, "score": score} for pid, score in diverse_results]
 
-        # Standard Return (Fixes bug where diversity_penalty=0.0 returned None)
         total_ms = (time.time() - start_total) * 1000
         logger.info(
-            f"PERSONALIZED RECOMMENDATION: "
-            f"Store={store_id}, "
-            f"Qdrant={qdrant_ms:.2f}ms, "
-            f"Total={total_ms:.2f}ms"
+            f"PERSONALIZED RECOMMENDATION: Store={store_id} ({coll_name}), "
+            f"Qdrant={qdrant_ms:.2f}ms, Total={total_ms:.2f}ms"
         )
         return [{"product_id": h.payload.get("product_id"), "score": h.score} for h in hits][:fetch_limit]
 

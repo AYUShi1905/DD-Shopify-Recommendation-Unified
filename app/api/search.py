@@ -24,6 +24,8 @@ async def storefront_search(request: Request, store_id: str, search_request: Sea
             limit=search_request.limit
         )
         return SearchResponse(status="success", results=results)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Search API failed for store {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Search operation failed.")

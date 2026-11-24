@@ -6,6 +6,7 @@ from api.search import router as search_router
 from api.recommend import router as recommend_router
 from api.admin import router as admin_router
 from api.health import router as health_router
+from api.utils import router as utils_router
 from services.indexer import product_indexer
 from services.meilisearch_base import MeilisearchBaseService
 from core.config import settings
@@ -28,19 +29,23 @@ logger = logging.getLogger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # STARTUP: Pre-initialize Qdrant & Meilisearch indexes
+    # STARTUP: Validate Qdrant & Meilisearch Cluster Connectivity
     logger.info("SYSTEM STARTUP: Validating Database Connections...")
     meili_service = MeilisearchBaseService()
     try:
-        # 1. Initialize Qdrant Collection & Payload Indexes
-        await product_indexer.ensure_collection()
+        qdrant_colls = await product_indexer.client.get_collections()
+        active_store_colls = [c.name for c in qdrant_colls.collections if c.name.startswith("store_")]
         
-        # 2. Initialize Meilisearch Index
-        await meili_service.ensure_index()
+        meili_indexes = await meili_service.client.get_indexes()
+        active_meili = [idx.uid for idx in (meili_indexes.results or []) if idx.uid.startswith("store_")]
         
-        logger.info(f"SYSTEM READY: Shared indexes for '{settings.COLLECTION_NAME}' are active and optimized.")
+        logger.info(
+            f"SYSTEM READY: Multi-Tenant Core Active. "
+            f"Active Qdrant Stores: {len(active_store_colls)}, "
+            f"Active Meilisearch Stores: {len(active_meili)}"
+        )
     except Exception as e:
-        logger.error(f"SYSTEM CRITICAL: Failed to initialize databases at startup: {str(e)}")
+        logger.error(f"SYSTEM CRITICAL: Failed to validate database clusters at startup: {str(e)}")
     
     yield
     
@@ -72,6 +77,7 @@ app.include_router(search_router, prefix="/search", tags=["Search"])
 app.include_router(recommend_router, prefix="/recommend", tags=["Recommend"])
 app.include_router(admin_router, prefix="/admin", tags=["Admin"])
 app.include_router(health_router, prefix="/health", tags=["Health"])
+app.include_router(utils_router, prefix="/utils", tags=["Utils"])
 
 @app.get("/")
 async def root():

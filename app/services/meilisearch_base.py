@@ -28,7 +28,10 @@ class MeilisearchBaseService:
             logger.error(f"Failed to check Meilisearch index: {str(e)}")
 
     async def close(self):
-        await self.client.close()
+        if hasattr(self.client, "aclose"):
+            await self.client.aclose()
+        elif hasattr(self.client, "close"):
+            await self.client.close()
 
     async def raw_search(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """

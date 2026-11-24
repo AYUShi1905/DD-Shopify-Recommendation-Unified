@@ -29,7 +29,6 @@ async def get_health():
         system=system_status,
         dependencies=DependenciesHealth(
             embedding=embed_health,
-            jina_ai=embed_health,
             qdrant=QdrantHealth(
                 status=qdrant_result.get("status", "unknown"),
                 optimizer_status=qdrant_result.get("optimizer_status", "unknown"),

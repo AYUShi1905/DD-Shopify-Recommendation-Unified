@@ -2,10 +2,13 @@ import logging
 import uuid
 import time
 from typing import List, Dict, Any, Optional
+from fastapi import HTTPException
 from qdrant_client.http import models as q_models
 from services.qdrant_base import QdrantBaseService
 from services.meilisearch_base import MeilisearchBaseService
+from services.admin import admin_service
 from utils.filters import translate_filters, translate_filters_meili
+from utils.tenant import get_tenant_collection_name
 from utils.mmr import calculate_mmr
 from core.config import settings
 
@@ -14,8 +17,8 @@ logger = logging.getLogger(__name__)
 class DiscoveryService(QdrantBaseService):
     """
     Discovery Service:
-    - Meilisearch: Powers instant, typo-tolerant storefront keyword search and faceted filtering (<10ms).
-    - Qdrant: Powers product-to-product vector similarity and category-grouped complementary recommendations.
+    - Meilisearch: Powers instant, typo-tolerant storefront keyword search on store_{store_id}.
+    - Qdrant: Powers product-to-product vector similarity and complementary recommendations on store_{store_id}.
     """
     def __init__(self):
         super().__init__()
@@ -29,17 +32,24 @@ class DiscoveryService(QdrantBaseService):
         limit: int = 10
     ) -> List[Dict[str, Any]]:
         """
-        Executes instant storefront search via Meilisearch.
+        Executes instant storefront search via store's isolated Meilisearch index.
         Provides sub-10ms response times, typo tolerance, prefix matching, and multi-tenant isolation.
         """
+        if not await admin_service.store_exists(store_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Store '{store_id}' is not onboarded. Call POST /admin/{store_id}/onboard first."
+            )
+
+        coll_name = get_tenant_collection_name(store_id)
         start_time = time.time()
         
-        # 1. Translate filters to Meilisearch format (scoped by store_id)
+        # 1. Translate filters to Meilisearch format
         meili_filter_str = translate_filters_meili(store_id, filters)
 
         # 2. Query Meilisearch
         try:
-            index = self.meili.client.index(self.meili.index_name)
+            index = self.meili.client.index(coll_name)
             search_results = await index.search(
                 query_text, 
                 filter=meili_filter_str, 
@@ -50,7 +60,7 @@ class DiscoveryService(QdrantBaseService):
             
             logger.info(
                 f"MEILISEARCH SEARCH: "
-                f"Store={store_id}, "
+                f"Store={store_id} ({coll_name}), "
                 f"Query='{query_text}', "
                 f"Hits={len(hits)}, "
                 f"Latency={latency_ms:.2f}ms"
@@ -63,7 +73,7 @@ class DiscoveryService(QdrantBaseService):
                 for h in hits
             ][:limit]
         except Exception as e:
-            logger.error(f"Meilisearch search error for store {store_id}: {str(e)}")
+            logger.error(f"Meilisearch search error for store {store_id} ({coll_name}): {str(e)}")
             raise
 
     async def search_by_similarity(
@@ -75,9 +85,16 @@ class DiscoveryService(QdrantBaseService):
         diversity_penalty: float = 0.0
     ) -> List[Dict[str, Any]]:
         """
-        Finds items similar to target product_id using Qdrant vector similarity.
+        Finds items similar to target product_id using Qdrant vector similarity in store's collection.
         Supports MMR diversity re-ranking.
         """
+        if not await admin_service.store_exists(store_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Store '{store_id}' is not onboarded. Call POST /admin/{store_id}/onboard first."
+            )
+
+        coll_name = get_tenant_collection_name(store_id)
         start_total = time.time()
         
         # 1. Retrieve Target Product Vector from Qdrant
@@ -103,7 +120,7 @@ class DiscoveryService(QdrantBaseService):
         # 3. Vector Nearest Neighbor Search in Qdrant
         start_qdrant = time.time()
         results = await self.client.query_points(
-            collection_name=self.collection_name,
+            collection_name=coll_name,
             query=q_models.NearestQuery(nearest=target_vector),
             query_filter=q_filter,
             limit=query_limit,
@@ -125,14 +142,14 @@ class DiscoveryService(QdrantBaseService):
             mmr_ms = (time.time() - start_mmr) * 1000
             total_ms = (time.time() - start_total) * 1000
             logger.info(
-                f"SIMILARITY SEARCH (MMR): Store={store_id}, Product={product_id}, "
+                f"SIMILARITY SEARCH (MMR): Store={store_id} ({coll_name}), Product={product_id}, "
                 f"Qdrant={qdrant_ms:.2f}ms, MMR={mmr_ms:.2f}ms, Total={total_ms:.2f}ms"
             )
             return [{"product_id": pid, "score": score} for pid, score in diverse_results]
 
         total_ms = (time.time() - start_total) * 1000
         logger.info(
-            f"SIMILARITY SEARCH: Store={store_id}, Product={product_id}, "
+            f"SIMILARITY SEARCH: Store={store_id} ({coll_name}), Product={product_id}, "
             f"Qdrant={qdrant_ms:.2f}ms, Total={total_ms:.2f}ms"
         )
         return [{"product_id": h.payload.get("product_id"), "score": h.score} for h in hits][:fetch_limit]
@@ -146,9 +163,16 @@ class DiscoveryService(QdrantBaseService):
         diversity_penalty: float = 0.0
     ) -> List[Dict[str, Any]]:
         """
-        'Complete the Look' recommendations via Qdrant.
+        'Complete the Look' recommendations via Qdrant on store's isolated collection.
         Finds products from different categories that complement the target product.
         """
+        if not await admin_service.store_exists(store_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Store '{store_id}' is not onboarded. Call POST /admin/{store_id}/onboard first."
+            )
+
+        coll_name = get_tenant_collection_name(store_id)
         start_total = time.time()
         target_points = await self.get_points_by_ids(store_id, [product_id])
         if not target_points:
@@ -177,7 +201,7 @@ class DiscoveryService(QdrantBaseService):
 
         # Query points grouped by category for cross-category variety
         results = await self.client.query_points_groups(
-            collection_name=self.collection_name,
+            collection_name=coll_name,
             query=q_models.NearestQuery(nearest=target_vector),
             query_filter=q_filter,
             limit=query_limit,
@@ -196,21 +220,26 @@ class DiscoveryService(QdrantBaseService):
                 diversity_penalty=diversity_penalty
             )
             total_ms = (time.time() - start_total) * 1000
-            logger.info(f"COMPLEMENTARY RECOMMENDATION (MMR): Store={store_id}, Product={product_id}, Latency={total_ms:.2f}ms")
+            logger.info(f"COMPLEMENTARY RECOMMENDATION (MMR): Store={store_id} ({coll_name}), Product={product_id}, Latency={total_ms:.2f}ms")
             return [{"product_id": pid, "score": score} for pid, score in diverse_results]
 
         total_ms = (time.time() - start_total) * 1000
-        logger.info(f"COMPLEMENTARY RECOMMENDATION: Store={store_id}, Product={product_id}, Latency={total_ms:.2f}ms")
+        logger.info(f"COMPLEMENTARY RECOMMENDATION: Store={store_id} ({coll_name}), Product={product_id}, Latency={total_ms:.2f}ms")
         return [{"product_id": h.payload.get("product_id"), "score": h.score} for h in hits][:fetch_limit]
 
     async def get_points_by_ids(self, store_id: str, product_ids: List[str]):
-        """Helper to fetch raw points with vectors from Qdrant for a set of product IDs."""
+        """Helper to fetch raw points with vectors from Qdrant for a set of product IDs in store's collection."""
+        coll_name = get_tenant_collection_name(store_id)
         internal_ids = [str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{store_id}_{pid}")) for pid in product_ids]
-        return await self.client.retrieve(
-            collection_name=self.collection_name,
-            ids=internal_ids,
-            with_payload=True,
-            with_vectors=True
-        )
+        try:
+            return await self.client.retrieve(
+                collection_name=coll_name,
+                ids=internal_ids,
+                with_payload=True,
+                with_vectors=True
+            )
+        except Exception as e:
+            logger.warning(f"Point retrieval failed for {coll_name}: {str(e)}")
+            return []
 
 product_discovery = DiscoveryService()

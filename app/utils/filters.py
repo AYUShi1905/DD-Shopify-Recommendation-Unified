@@ -9,29 +9,25 @@ ROOT_FIELDS = ["store_id", "product_id", "title", "description", "brand", "categ
 # List of metadata fields that were lowercased during ingestion
 LC_METADATA_FIELDS = ["color", "size", "material", "gender", "age_group", "season", "collection"]
 
-def translate_filters(store_id: str, input_filters: Optional[Dict[str, Any]] = None) -> q_models.Filter:
+def translate_filters(
+    store_id: Optional[str] = None, 
+    input_filters: Optional[Dict[str, Any]] = None
+) -> q_models.Filter:
     """
     Translates standardized merchant filters into a Qdrant Filter object.
     Automatically prepends 'metadata.' to fields not in ROOT_FIELDS.
+    In isolated collections, store_id filtering is optional/omitted.
     """
     must_conditions = []
-
-    # 1. Enforce Tenant Isolation (Root Level)
-    must_conditions.append(
-        q_models.FieldCondition(
-            key="store_id",
-            match=q_models.MatchValue(value=store_id)
-        )
-    )
 
     if not input_filters:
         return q_models.Filter(must=must_conditions)
 
     for key, value in input_filters.items():
-        # Determine if this is a field that needs lowercasing
+        if value is None:
+            continue
+            
         should_lowercase = key in LC_METADATA_FIELDS
-
-        # Determine the correct indexed key (Root vs Metadata)
         indexed_key = key if key in ROOT_FIELDS else f"metadata.{key}"
 
         # Handle Boolean match
@@ -69,7 +65,7 @@ def translate_filters(store_id: str, input_filters: Optional[Dict[str, Any]] = N
                     )
                 )
 
-        # Handle Singular value (Exact Match for strings)
+        # Handle Singular value (Exact Match)
         else:
             processed_value = value.strip().lower() if isinstance(value, str) and should_lowercase else value
             must_conditions.append(
@@ -81,17 +77,23 @@ def translate_filters(store_id: str, input_filters: Optional[Dict[str, Any]] = N
 
     return q_models.Filter(must=must_conditions)
 
-def translate_filters_meili(store_id: str, input_filters: Optional[Dict[str, Any]] = None) -> str:
+def translate_filters_meili(
+    store_id: Optional[str] = None, 
+    input_filters: Optional[Dict[str, Any]] = None
+) -> Optional[str]:
     """
     Translates standardized merchant filters into a Meilisearch filter string.
-    Parity with Qdrant's translate_filters.
+    Returns None if no filters are provided.
     """
-    meili_filters = [f"store_id = '{store_id}'"]
-
     if not input_filters:
-        return meili_filters[0]
+        return None
+
+    meili_filters = []
 
     for key, value in input_filters.items():
+        if value is None:
+            continue
+
         should_lowercase = key in LC_METADATA_FIELDS
         indexed_key = key if key in ROOT_FIELDS else f"metadata.{key}"
 
@@ -99,6 +101,8 @@ def translate_filters_meili(store_id: str, input_filters: Optional[Dict[str, Any
             meili_filters.append(f"{indexed_key} = {str(value).lower()}")
 
         elif isinstance(value, list):
+            if not value:
+                continue
             processed_values = []
             for v in value:
                 if isinstance(v, str):
@@ -124,4 +128,4 @@ def translate_filters_meili(store_id: str, input_filters: Optional[Dict[str, Any
             else:
                 meili_filters.append(f"{indexed_key} = {value}")
 
-    return " AND ".join(meili_filters)
+    return " AND ".join(meili_filters) if meili_filters else None

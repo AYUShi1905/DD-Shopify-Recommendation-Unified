@@ -11,9 +11,10 @@ class Settings(BaseSettings):
     MEILI_URL: str = "http://localhost:7700"
     MEILI_API_KEY: Optional[str] = None
     
-    # Google Gemini AI Configuration (LangChain Embeddings)
+    # Google Gemini AI Configuration (LangChain Embeddings & Chat)
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
+    GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
     
     # Admin Configuration
     ADMIN_API_KEY: str = "admin_secret_key"
@@ -31,6 +32,6 @@ class Settings(BaseSettings):
     RATE_LIMIT_STOREFRONT: str = "300/minute"
     RATE_LIMIT_SYNC: str = "20/minute"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "app/.env"), extra="ignore")
 
 settings = Settings()
