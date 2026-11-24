@@ -43,35 +43,19 @@ class DebugRequest(BaseModel):
     product_ids: List[str]
 
 class SearchRequest(BaseModel):
-    query_text: str # Query text is required for semantic search
+    query_text: str
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
-    diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
-    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
-    rerank: bool = True
-
-class SearchV3Request(BaseModel):
-    query_text: str 
-    filters: Optional[Dict[str, Any]] = {}
-    limit: Optional[int] = 10
-    rerank: bool = True
-    personalize: bool = True # Toggle for vectorless personalization
-    # Personalization History (Vectorless - V3 Only)
-    viewed_ids: Optional[List[str]] = Field(default_factory=list)
-    added_to_cart_ids: Optional[List[str]] = Field(default_factory=list)
-    purchased_ids: Optional[List[str]] = Field(default_factory=list)
 
 class SimilarRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
-    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
 
 class ComplementaryRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
-    semantic_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
 
 class RecommendRequest(BaseModel):
     viewed_ids: Optional[List[str]] = Field(default_factory=list)
@@ -80,14 +64,6 @@ class RecommendRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = {}
     limit: Optional[int] = 10
     diversity_penalty: float = Field(default=0.0, ge=0.0, le=1.0)
-
-class RecommendV3Request(BaseModel):
-    viewed_ids: Optional[List[str]] = Field(default_factory=list)
-    added_to_cart_ids: Optional[List[str]] = Field(default_factory=list)
-    purchased_ids: Optional[List[str]] = Field(default_factory=list)
-    filters: Optional[Dict[str, Any]] = {}
-    limit: Optional[int] = 10
-    # Note: No rerank or diversity_penalty as this is Meilisearch-only v3
 
 class ProductResponse(BaseModel):
     product_id: str
@@ -124,7 +100,7 @@ class SystemStatsResponse(BaseModel):
     collection_metrics: CollectionMetrics
     tenant_insight: TenantInsight
 
-class JinaHealth(BaseModel):
+class EmbeddingHealth(BaseModel):
     status: str
     latency_ms: float
 
@@ -134,37 +110,10 @@ class QdrantHealth(BaseModel):
     segments_count: int
 
 class DependenciesHealth(BaseModel):
-    jina_ai: JinaHealth
+    embedding: EmbeddingHealth
     qdrant: QdrantHealth
+    jina_ai: Optional[EmbeddingHealth] = None
 
 class HealthResponse(BaseModel):
     system: str
     dependencies: DependenciesHealth
-
-class CategoryNormalizationRequest(BaseModel):
-    categories: List[str]
-
-class CategoryNormalizationResponse(BaseModel):
-    status: str
-    normalized_groups: Dict[str, List[str]]
-
-class AttributeNormalizationRequest(BaseModel):
-    values: List[str]
-
-class AttributeNormalizationResponse(BaseModel):
-    status: str
-    attribute: str
-    normalized_groups: Dict[str, List[str]]
-
-class BulkAttributeNormalizationRequest(BaseModel):
-    color: Optional[List[str]] = Field(default_factory=list)
-    size: Optional[List[str]] = Field(default_factory=list)
-    material: Optional[List[str]] = Field(default_factory=list)
-    gender: Optional[List[str]] = Field(default_factory=list)
-
-class BulkAttributeNormalizationResponse(BaseModel):
-    status: str
-    color: Optional[Dict[str, List[str]]] = None
-    size: Optional[Dict[str, List[str]]] = None
-    material: Optional[Dict[str, List[str]]] = None
-    gender: Optional[Dict[str, List[str]]] = None

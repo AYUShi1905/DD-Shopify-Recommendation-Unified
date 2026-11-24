@@ -1,11 +1,11 @@
-from fastapi import APIRouter, HTTPException, Request, Query, Header
+import logging
 from typing import List
+from fastapi import APIRouter, HTTPException, Request, Header
 from models.schemas import ProductUpsert, SyncResponse, StoreStatsResponse, DebugRequest
 from services.indexer import product_indexer
 from services.admin import admin_service
 from core.config import settings
 from utils.limiter import limiter, get_store_only_key
-import logging
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -18,43 +18,25 @@ async def verify_admin(x_admin_token: str):
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
 async def sync_products(request: Request, store_id: str, products: List[ProductUpsert]):
     """
-    Standardized Ingestion Entry Point (Legacy).
+    Unified Ingestion Entry Point.
+    Dual-writes product catalog to both Meilisearch (for instant search) and Qdrant (for vector recommendations).
     """
     try:
         count = await product_indexer.ingest_products(store_id, products)
         return SyncResponse(
             status="success", 
-            message=f"Successfully synced {count} products", 
+            message=f"Successfully synced {count} products (Dual-Write Active)", 
             count=count
         )
     except Exception as e:
         logger.error(f"Sync API failed for store {store_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail="Data synchronization failed.")
-
-@router.post("/v2/sync/{store_id}", response_model=SyncResponse)
-@limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
-async def sync_products_v2(request: Request, store_id: str, products: List[ProductUpsert]):
-    """
-    New v2 Ingestion Entry Point.
-    Uses Dual-Write with Meilisearch and Qdrant.
-    """
-    try:
-        count = await product_indexer.ingest_products_v2(store_id, products)
-        return SyncResponse(
-            status="success", 
-            message=f"Successfully synced {count} products (v2 Dual-Write)", 
-            count=count
-        )
-    except Exception as e:
-        logger.error(f"Sync API V2 failed for store {store_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Data synchronization failed: {str(e)}")
 
 @router.delete("/{store_id}/products/{product_id}", response_model=SyncResponse)
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
 async def delete_product(request: Request, store_id: str, product_id: str):
     """
-    Standardized Deletion Entry Point.
-    Offloads logic to product_indexer.delete_product.
+    Deletes a single product from both Qdrant and Meilisearch.
     """
     try:
         await product_indexer.delete_product(store_id, product_id)
@@ -98,7 +80,7 @@ async def get_store_stats(store_id: str):
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
 async def delete_store(request: Request, store_id: str, x_admin_token: str = Header(None)):
     """
-    Securely removes all data for a specific store.
+    Securely removes all data for a specific store from both Qdrant and Meilisearch.
     Requires X-Admin-Token for security.
     """
     await verify_admin(x_admin_token)
@@ -107,7 +89,7 @@ async def delete_store(request: Request, store_id: str, x_admin_token: str = Hea
         await product_indexer.delete_store(store_id)
         return SyncResponse(
             status="success", 
-            message=f"Store '{store_id}' data has been completely removed."
+            message=f"Store '{store_id}' data has been completely removed from all engines."
         )
     except Exception as e:
         logger.error(f"Store deletion failed for {store_id}: {str(e)}")

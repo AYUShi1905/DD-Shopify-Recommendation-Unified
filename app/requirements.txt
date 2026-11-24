@@ -1,12 +1,10 @@
 fastapi
 uvicorn[standard]
 qdrant-client
-pydantic-settings
-python-dotenv
-httpx
-slowapi
-numpy
+meilisearch-python-sdk
 langchain
 langchain-google-genai
-langchain-groq
-meilisearch-python-sdk
+pydantic-settings
+python-dotenv
+slowapi
+numpy

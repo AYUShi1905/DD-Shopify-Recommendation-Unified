@@ -1,92 +1,105 @@
-import httpx
 import logging
 import time
-from typing import List
+from typing import List, Dict, Any, Optional
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from core.config import settings
 
 logger = logging.getLogger(__name__)
 
-class JinaEmbeddings:
+class GoogleGenAIEmbeddingsService:
     """
-    Phase 2: Implementing vectorization via Jina AI API.
+    Vectorization service powered by Google Generative AI (gemini-embedding-001)
+    via LangChain (langchain-google-genai).
+    Produces 768-dimensional text embeddings matching the Qdrant schema.
     """
     def __init__(self):
-        self.api_key = settings.JINA_API_KEY
-        self.url = settings.JINA_EMBEDDING_URL
-        self.model = settings.JINA_EMBEDDING_MODEL
-        
-        # Persistent client with authentication headers
-        self.client = httpx.AsyncClient(
-            base_url=self.url,
-            headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
-            timeout=30.0
-        )
-        
+        self.api_key = settings.GEMINI_API_KEY
+        self.model_name = settings.GEMINI_EMBEDDING_MODEL
+        self.dimension = settings.VECTOR_DIMENSION
+        self._client: Optional[GoogleGenerativeAIEmbeddings] = None
+
         if not self.api_key:
-            logger.warning("JINA_API_KEY is not set. Embedding service requests will fail.")
+            logger.warning("GEMINI_API_KEY is not set. Google GenAI embedding service requests will fail.")
         else:
-            logger.info("Jina AI Embedding client initialized.")
+            self._init_client()
+
+    def _init_client(self):
+        self._client = GoogleGenerativeAIEmbeddings(
+            model=self.model_name,
+            output_dimensionality=self.dimension,
+            google_api_key=self.api_key
+        )
+        logger.info(f"Google GenAI Embeddings client initialized ({self.model_name}, dim={self.dimension}).")
+
+    @property
+    def client(self) -> GoogleGenerativeAIEmbeddings:
+        if self._client is None:
+            if not settings.GEMINI_API_KEY:
+                raise ValueError("GEMINI_API_KEY is not configured.")
+            self.api_key = settings.GEMINI_API_KEY
+            self._init_client()
+        return self._client
 
     async def get_embeddings(self, texts: List[str]) -> List[List[float]]:
         """
-        Batch vectorizes text fields via Jina AI.
-        LOG: Jina API latency and token usage.
+        Batch vectorizes text fields via Google GenAI.
+        Logs latency and document count.
         """
-        if not self.api_key:
-            raise ValueError("JINA_API_KEY is not configured.")
-
-        data = {
-            "model": self.model,
-            "input": texts
-        }
+        if not texts:
+            return []
 
         start_time = time.time()
         try:
-            # We use '/' as the base_url is the full URL in config, or we can adjust
-            response = await self.client.post("/embeddings", json=data)
-            response.raise_for_status()
-            
+            embeddings = await self.client.aembed_documents(texts)
             latency_ms = (time.time() - start_time) * 1000
-            result = response.json()
-            
-            embeddings = [item["embedding"] for item in result["data"]]
-            usage = result.get("usage", {})
-            
             logger.info(
-                f"JINA VECTORIZATION: "
+                f"GOOGLE GENAI VECTORIZATION: "
                 f"Latency={latency_ms:.2f}ms, "
-                f"Tokens={usage.get('total_tokens', 'N/A')}, "
                 f"Count={len(texts)}"
             )
-            
             return embeddings
-            
-        except httpx.HTTPStatusError as e:
-            logger.error(f"Jina AI API error ({e.response.status_code}): {e.response.text}")
-            raise
         except Exception as e:
-            logger.error(f"Unexpected error during Jina vectorization: {str(e)}")
+            logger.error(f"Error during Google GenAI vectorization: {str(e)}")
             raise
 
-    async def check_health(self) -> dict:
+    async def get_query_embedding(self, text: str) -> List[float]:
         """
-        Checks Jina AI API health by measuring latency for a minimal request.
+        Vectorizes a single query string via Google GenAI.
         """
-        if not self.api_key:
-            return {"status": "unhealthy", "latency_ms": 0.0, "error": "API Key missing"}
-        
+        if not text:
+            return [0.0] * self.dimension
+
         start_time = time.time()
         try:
-            data = {"model": self.model, "input": ["health_check"]}
-            response = await self.client.post("/embeddings", json=data)
-            response.raise_for_status()
+            embedding = await self.client.aembed_query(text)
+            latency_ms = (time.time() - start_time) * 1000
+            logger.info(
+                f"GOOGLE GENAI QUERY VECTORIZATION: "
+                f"Latency={latency_ms:.2f}ms"
+            )
+            return embedding
+        except Exception as e:
+            logger.error(f"Error during Google GenAI query vectorization: {str(e)}")
+            raise
+
+    async def check_health(self) -> Dict[str, Any]:
+        """
+        Checks Google GenAI API health by measuring latency for a minimal query embedding.
+        """
+        if not settings.GEMINI_API_KEY and not self.api_key:
+            return {"status": "unhealthy", "latency_ms": 0.0, "error": "API Key missing"}
+
+        start_time = time.time()
+        try:
+            await self.client.aembed_query("health_check")
             latency = (time.time() - start_time) * 1000
             return {"status": "healthy", "latency_ms": round(latency, 2)}
         except Exception as e:
-            logger.error(f"Jina AI health check failed: {str(e)}")
+            logger.error(f"Google GenAI health check failed: {str(e)}")
             return {"status": "unhealthy", "latency_ms": 0.0, "error": str(e)}
 
     async def close(self):
-        await self.client.aclose()
+        """No persistent connection pool requires explicit close for LangChain Google GenAI."""
+        pass
 
-embedding_service = JinaEmbeddings()
+embedding_service = GoogleGenAIEmbeddingsService()

@@ -11,22 +11,12 @@ class Settings(BaseSettings):
     MEILI_URL: str = "http://localhost:7700"
     MEILI_API_KEY: Optional[str] = None
     
-    # Jina AI Configuration
-    JINA_API_KEY: Optional[str] = None
-    JINA_EMBEDDING_URL: str = "https://api.jina.ai/v1/embeddings"
-    JINA_EMBEDDING_MODEL: str = "jina-embeddings-v2-base-en"
-    JINA_RERANKER_MODEL: str = "jina-reranker-v2-base-multilingual"
-    
-    # Gemini AI Configuration
+    # Google Gemini AI Configuration (LangChain Embeddings)
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-3.1-flash-lite-preview"
-    
-    # Groq AI Configuration
-    GROQ_API_KEY: Optional[str] = None
-    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GEMINI_EMBEDDING_MODEL: str = "models/gemini-embedding-001"
     
     # Admin Configuration
-    ADMIN_API_KEY: str  # Change in production
+    ADMIN_API_KEY: str = "admin_secret_key"
     
     # Recommendation Weights
     WEIGHT_VIEW: float = 1.0
@@ -38,10 +28,9 @@ class Settings(BaseSettings):
     TOP_K: int = 10
     
     # Rate Limiting (Tenant-Only)
-    RATE_LIMIT_STOREFRONT: str = "300/minute"  # store_id based (5 req/sec)
-    RATE_LIMIT_SYNC: str = "20/minute"         # store_id based
+    RATE_LIMIT_STOREFRONT: str = "300/minute"
+    RATE_LIMIT_SYNC: str = "20/minute"
 
-    
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

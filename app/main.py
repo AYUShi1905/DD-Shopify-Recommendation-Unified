@@ -6,10 +6,7 @@ from api.search import router as search_router
 from api.recommend import router as recommend_router
 from api.admin import router as admin_router
 from api.health import router as health_router
-from api.utils import router as utils_router
 from services.indexer import product_indexer
-from services.intelligence import discovery_intelligence
-from services.store_schema import store_schema
 from services.meilisearch_base import MeilisearchBaseService
 from core.config import settings
 from slowapi import _rate_limit_exceeded_handler
@@ -25,28 +22,21 @@ logging.basicConfig(
 )
 # Silence verbose third-party logs
 logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpx2").setLevel(logging.WARNING) # specifically silencing 'httpx2' as seen in logs
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # STARTUP: Pre-initialize Qdrant & Meilisearch
+    # STARTUP: Pre-initialize Qdrant & Meilisearch indexes
     logger.info("SYSTEM STARTUP: Validating Database Connections...")
     meili_service = MeilisearchBaseService()
     try:
-        # 1. Initialize Qdrant
+        # 1. Initialize Qdrant Collection & Payload Indexes
         await product_indexer.ensure_collection()
         
-        # 2. Initialize Meilisearch
+        # 2. Initialize Meilisearch Index
         await meili_service.ensure_index()
-        
-        # 3. Warm up the Store Schema cache
-        await store_schema.initialize_from_db(
-            qdrant_client=product_indexer.client,
-            collection_name=settings.COLLECTION_NAME
-        )
         
         logger.info(f"SYSTEM READY: Shared indexes for '{settings.COLLECTION_NAME}' are active and optimized.")
     except Exception as e:
@@ -57,7 +47,6 @@ async def lifespan(app: FastAPI):
     # SHUTDOWN: Clean up resources
     logger.info("SYSTEM SHUTDOWN: Closing connections...")
     await product_indexer.close()
-    await discovery_intelligence.close()
     await meili_service.close()
 
 app = FastAPI(
@@ -83,14 +72,13 @@ app.include_router(search_router, prefix="/search", tags=["Search"])
 app.include_router(recommend_router, prefix="/recommend", tags=["Recommend"])
 app.include_router(admin_router, prefix="/admin", tags=["Admin"])
 app.include_router(health_router, prefix="/health", tags=["Health"])
-app.include_router(utils_router, prefix="/utils", tags=["Utils"])
 
 @app.get("/")
 async def root():
     logger.info("Root endpoint accessed.")
-    return {"message": "Unified Shopify Recommendation Engine API is running - Standardized Multi-tenant Core Active"}
+    return {"message": "Unified Shopify Recommendation Engine API is running - Clean Modernized Core Active"}
 
-@app.get("/ping",response_class=PlainTextResponse)
+@app.get("/ping", response_class=PlainTextResponse)
 async def ping():
     return "Server is alive."
 
