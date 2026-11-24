@@ -54,7 +54,7 @@ async def sync_products(products):
         p.metadata.style_pairings = await gemma.get_pairings(p.title)
         
         # 3. Vectorize ONLY the clean text
-        p.vector = await jina.embed(p.cleaned_text)
+        p.vector = await embedding_service.get_embedding(p.cleaned_text)
         
     await qdrant.upsert(products)
 ```

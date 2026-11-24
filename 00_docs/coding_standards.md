@@ -28,7 +28,7 @@ Business logic resides exclusively in the `app/services/` layer:
 
 ### B. Type Safety & Validation
 *   **Strict Typing:** Use Python type hints for all function signatures and variables.
-*   **Schema Evolution:** When adding fields to `ProductMetadata`, ensure they are `Optional` to maintain backward compatibility with existing synced data.
+*   **Schema Evolution:** Dynamic merchant metadata is supported out of the box via `metadata: Dict[str, Any]` and `ProductMetadata(extra="allow")`. When adding fields to predefined schemas, ensure they are `Optional` to maintain backward compatibility.
 *   **Tenant Isolation:** All queries must include the mandatory `store_id` filter.
 
 ### C. Performance & Concurrency

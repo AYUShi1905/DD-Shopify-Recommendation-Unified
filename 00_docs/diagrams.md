@@ -166,22 +166,19 @@ classDiagram
         +String brand
         +String category
         +List~String~ tags
-        +ProductMetadata metadata
+        +Dict~String, Any~ metadata
     }
 
     class ProductMetadata {
-        +List~Float~ price
+        +Float price
         +Optional~Float~ discount
         +Optional~Float~ rating
-        +List~Float~ weight
+        +Float weight
         +List~String~ color
         +List~String~ size
         +List~String~ material
-        +List~String~ gender
-        +List~String~ age_group
-        +List~String~ season
-        +List~String~ collection
         +Boolean is_available
+        +Dict extra_fields
     }
 
     class SearchRequest {

@@ -29,7 +29,7 @@ Every merchant gets their own dedicated Qdrant collection (e.g., `store_123_prod
     *   **Absolute Isolation:** Store A's indexing or data volume has zero impact on Store B.
     *   **Unlimited Customization:** Merchants can have hundreds of custom indexes without affecting the global system.
     *   **Instant Clean-up:** Deleting a store is a simple `delete_collection` call.
-    *   **Flexibility:** Different stores can use different vector models (e.g., Jina vs. OpenAI vs. Cohere).
+    *   **Flexibility:** Different stores can use different vector models (e.g., Google GenAI vs. OpenAI vs. Cohere).
 *   **Cons:**
     *   **High Resource Overhead:** Qdrant consumes baseline RAM and file descriptors for *every* active collection. 1,000 collections require significantly more RAM than 1 shared collection.
     *   **Startup Latency:** Warming up the system on reboot becomes a sequential (or complex parallel) task.

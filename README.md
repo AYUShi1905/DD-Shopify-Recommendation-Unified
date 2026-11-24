@@ -1,17 +1,18 @@
 # Unified Shopify Recommendation Engine
 
-An AI-driven product discovery and personalization platform for Shopify, powered by a **Dual-Engine Architecture**: **Meilisearch** for instant, typo-tolerant storefront keyword search, and **Qdrant** paired with **Google Generative AI embeddings** for personalized vector recommendations.
+An AI-driven product discovery and personalization platform for Shopify, powered by a **Dual-Engine Isolated Multi-Tenant Architecture**: **Meilisearch** for instant, typo-tolerant storefront keyword search (<10ms), **Qdrant** paired with **Google Generative AI embeddings** (`gemini-embedding-001`, 768-dim) for personalized vector recommendations, and **Google Gemini** (`gemini-3.1-flash-lite-preview`) for universal catalog attribute normalization.
 
 ---
 
 ## Core Capabilities
 
-- **Instant Storefront Search (<10ms):** Sub-10ms prefix search, typo tolerance, and faceted filtering powered by Meilisearch. [View API Specs](00_docs/api_endpoints.md#1-storefront-search)
-- **Personalized Recommendations:** Computes a weighted "User Interest Vector" from customer interaction history (Purchases: 5x, Cart: 3x, Views: 1x). [View API Specs](00_docs/api_endpoints.md#2-personalization--recommendation-engine-recommend)
-- **Similar Products:** Discovers stylistically related items based on 768-dimensional Google GenAI vectors in Qdrant. [View API Specs](00_docs/api_endpoints.md#similar-products)
-- **Complementary Products ("Complete the Look"):** Cross-category vector matching to recommend complementary pairings (e.g., matching a blazer with chinos and shoes).
-- **Diversity Re-Ranking (MMR):** Employs Maximal Marginal Relevance locally via NumPy to prevent repetitive recommendation carousels.
-- **Tenant Isolation:** Enforces strict data separation via mandatory `store_id` partition keys across all engines.
+- **Isolated Store Collections:** Each merchant gets a dedicated Qdrant collection (`store_{store_id}`) and Meilisearch index (`store_{store_id}`), ensuring absolute data separation and zero schema collision.
+- **Dynamic Metadata & Onboarding:** Merchants register their own custom filterable attributes (`storage`, `ram`, `screen_size`, `fabric`, etc.) during onboarding (`POST /admin/{store_id}/onboard`) and can add attributes dynamically at any time (`POST /admin/{store_id}/attributes`).
+- **Instant Storefront Search (<10ms):** Sub-10ms prefix search, typo tolerance, and real-time faceted attribute filtering powered by Meilisearch.
+- **Personalized Recommendations:** Computes a weighted "User Interest Vector" from customer interaction history (Purchases: 5x, Cart: 3x, Views: 1x) with optional MMR diversity re-ranking.
+- **Similar Products:** Discovers stylistically related items based on 768-dimensional Google GenAI vectors in Qdrant with self-exclusion.
+- **Complementary Products ("Complete the Look"):** Cross-category vector matching to recommend complementary pairings (e.g., matching a laptop with a bag and monitor).
+- **Universal Catalog AI Normalization:** A single endpoint (`POST /utils/normalize-attributes`) analyzes any dictionary of raw attributes and groups synonyms, casing differences, and typos into clean canonical clusters using Google Gemini AI.
 
 ---
 
@@ -19,85 +20,107 @@ An AI-driven product discovery and personalization platform for Shopify, powered
 
 ```mermaid
 graph TD
-    subgraph Shopify_Store [Shopify Storefront & Admin]
-        Store[Merchant / Shopper]
+    subgraph Shopify_Storefront [Shopify Storefront & Admin]
+        Shopper[Shopper: Search & Recommendations]
+        Merchant[Merchant: Onboarding & Catalog Sync]
     end
 
-    subgraph FastAPI_Application [FastAPI Application]
-        Sync[Sync API]
-        Search[Search API]
-        Recommend[Recommend API]
-        Indexer[Indexer Service]
-        Discovery[Discovery Service]
-        Recommender[Recommender Service]
-        Embeddings[Embedding Service: LangChain]
+    subgraph FastAPI_Application [FastAPI Application Layer]
+        AdminAPI[Admin API: /admin]
+        SyncAPI[Sync API: /sync]
+        SearchAPI[Search API: /search]
+        RecommendAPI[Recommend API: /recommend]
+        UtilsAPI[Utils API: /utils]
+        
+        IndexerService[Indexer Service]
+        DiscoveryService[Discovery Service]
+        RecommenderService[Recommender Service]
+        EmbeddingService[Embedding Service: Google GenAI]
+        NormalizationService[Normalization Service: Gemini AI]
     end
 
-    subgraph Search_Engine [Search Engine: Meilisearch]
-        Meili[(Meilisearch Catalog Index)]
+    subgraph Storage_Layer [Isolated Tenant Storage Pools]
+        Meili[(Meilisearch: store_{store_id})]
+        Qdrant[(Qdrant: store_{store_id})]
     end
 
-    subgraph Vector_DB [Vector Database: Qdrant]
-        Collection[(Qdrant Shared Collection)]
-        TenantIndex[[Tenant Partition Key: store_id]]
+    subgraph External_AI [Google Cloud AI]
+        GoogleEmbed((gemini-embedding-001: 768-dim))
+        GoogleGemini((gemini-3.1-flash-lite-preview))
     end
 
-    subgraph External_AI [External AI Services]
-        GoogleAI((Google GenAI API: gemini-embedding-001))
-    end
+    Merchant -->|1. Onboard Store & Register Metadata| AdminAPI
+    Merchant -->|2. Ingest Catalog| SyncAPI
+    Merchant -->|Normalize Raw Attributes| UtilsAPI
+    Shopper -->|Instant Search| SearchAPI
+    Shopper -->|Interactions / History| RecommendAPI
 
-    Store -->|Ingest Catalog| Sync
-    Store -->|Keyword Search| Search
-    Store -->|Interaction History| Recommend
+    AdminAPI -->|Create Collection & Index| Meili
+    AdminAPI -->|Create Collection & Payload Indexes| Qdrant
+    SyncAPI --> IndexerService
+    SearchAPI --> DiscoveryService
+    RecommendAPI --> RecommenderService
+    UtilsAPI --> NormalizationService
 
-    Sync --> Indexer
-    Search --> Discovery
-    Recommend --> Recommender
+    IndexerService -->|Batch Vectorization| EmbeddingService
+    EmbeddingService --> GoogleEmbed
+    IndexerService -->|Dual-Write Ingestion| Meili
+    IndexerService -->|Dual-Write Ingestion| Qdrant
+    NormalizationService --> GoogleGemini
 
-    Indexer -->|Batch Vectorization| Embeddings
-    Embeddings -->|Async REST aembed_documents| GoogleAI
-    Indexer -->|Sync Search Documents| Meili
-    Indexer -->|Upsert Vectors & Payload| Collection
-
-    Discovery -->|Faceted Text Search| Meili
-    Discovery -->|Similar & Complementary Queries| Collection
-    Recommender -->|Weighted Intent Vector + MMR| Collection
-
-    Collection --- TenantIndex
+    DiscoveryService -->|Faceted Search| Meili
+    DiscoveryService -->|Similar & Complementary Queries| Qdrant
+    RecommenderService -->|Weighted Intent Vector + MMR| Qdrant
 ```
 
 ---
 
-## Comprehensive Documentation
+## Complete API Reference
 
-For detailed technical specifications and architectural deep dives, refer to the following:
+For detailed request and response schemas, refer to the dedicated specification file:
+👉 **[00_docs/api_endpoints.md](00_docs/api_endpoints.md)**
 
-- **[Project Overview](00_docs/project_overview.md):** High-level vision and dual-engine capabilities.
-- **[System Architecture](00_docs/system_arch.md):** Deep dive into components, dual-write ingestion, and personalization math.
-- **[API Endpoint Specifications](00_docs/api_endpoints.md):** Complete request/response schemas for all service endpoints.
-- **[Architectural Diagrams](00_docs/diagrams.md):** Sequence and component diagrams illustrating system flows.
-- **[Coding Standards](00_docs/coding_standards.md):** Guidelines for contributors and maintainers.
-- **[Merchant Guide](00_docs/guide.md):** Data quality guidelines for Shopify merchants.
+### Quick Index:
+
+| Domain | Method | Path | Description |
+| :--- | :---: | :--- | :--- |
+| **Onboarding** | `POST` | `/admin/{store_id}/onboard` | Creates dedicated Qdrant collection and Meilisearch index with custom attributes |
+| | `POST` | `/admin/{store_id}/attributes` | Dynamically registers a new filterable attribute index without downtime |
+| | `GET` | `/admin/{store_id}/attributes` | Inspects currently indexed attributes and types for a store |
+| | `DELETE` | `/sync/{store_id}/delete-store` | Drops isolated Qdrant collection and Meilisearch index in <10ms |
+| **Catalog Sync** | `POST` | `/sync/{store_id}/products` | Dual-writes catalog items to `store_{store_id}` (Requires onboarding) |
+| | `DELETE` | `/sync/{store_id}/products/{product_id}` | Deletes a single product from both engines |
+| | `GET` | `/sync/{store_id}/stats` | Returns tenant product count and status |
+| | `POST` | `/sync/{store_id}/debug` | Inspects raw Qdrant points, payloads & vectors |
+| **Search** | `POST` | `/search/{store_id}` | Sub-10ms typo-tolerant storefront keyword search on Meilisearch |
+| | `POST` | `/search/{store_id}/similar/{product_id}` | Product-to-product vector similarity with MMR in Qdrant |
+| **Recommendations** | `POST` | `/recommend/{store_id}` | Weighted shopper interest vector (Purchases 5x, Cart 3x, Views 1x) + MMR |
+| | `POST` | `/recommend/{store_id}/complementary/{product_id}` | "Complete the Look" cross-category discovery |
+| **AI Utils** | `POST` | `/utils/normalize-attributes` | **Universal Bulk Normalizer:** Normalizes any dictionary of attributes in 1 call |
+| **Monitoring** | `GET` | `/health/` | Real-time health & latency monitor for Gemini and Qdrant |
+| | `GET` | `/admin/stats` | "God View" global tenant and collection metrics |
+| | `GET` | `/` | Root service status and active engine info |
+| | `GET` | `/ping` | Lightweight heartbeat health check |
 
 ---
 
 ## Configuration
 
-Environment variables should be configured in an `app/.env` file:
+Environment variables are configured in `app/.env`:
 
 ```env
 # Qdrant Vector Database
-QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=your_qdrant_api_key_here
-COLLECTION_NAME=Shopify-recommendation-unified
+QDRANT_URL=https://your-qdrant-cluster.qdrant.io
+QDRANT_API_KEY=your_qdrant_api_key
 
 # Meilisearch (Storefront Search)
-MEILI_URL=http://localhost:7700
-MEILI_API_KEY=your_meilisearch_api_key_here
+MEILI_URL=https://your-meilisearch-instance.dev
+MEILI_API_KEY=your_meilisearch_master_key
 
-# Google Gemini AI (LangChain Embeddings)
-GEMINI_API_KEY=your_gemini_api_key_here
+# Google Gemini AI
+GEMINI_API_KEY=your_google_gemini_api_key
 GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001
+GEMINI_CHAT_MODEL=gemini-3.1-flash-lite-preview
 
 # Admin Configuration
 ADMIN_API_KEY=admin_secret_key
@@ -107,7 +130,7 @@ WEIGHT_VIEW=1.0
 WEIGHT_CART=3.0
 WEIGHT_PURCHASE=5.0
 
-# Rate Limiting (Tenant-Only)
+# Rate Limiting
 RATE_LIMIT_STOREFRONT=300/minute
 RATE_LIMIT_SYNC=20/minute
 
@@ -118,36 +141,19 @@ TOP_K=10
 
 ---
 
-## Installation & Setup
+## Running the Application
 
-1. **Clone Repository:**
+1. **Activate Virtual Environment:**
    ```bash
-   git clone https://github.com/your-repo/dd-shopify-recommendation-unified.git
-   cd dd-shopify-recommendation-unified/app
-   ```
-
-2. **Environment Setup:**
-   ```bash
-   python3 -m venv .venv
+   cd app
    source .venv/bin/activate
-   pip install -r requirements.txt
    ```
 
-3. **Initialize Indexes (First-time setup):**
-   ```bash
-   python migrate_indexes.py
-   ```
-
-4. **Run Application:**
+2. **Start FastAPI Application:**
    ```bash
    python main.py
    ```
 
-5. **Qdrant Keep-Alive / Testing Utility:**
-   You can run the keep-alive script to verify vector database connectivity and similarity retrieval:
-   ```bash
-   python ping_qdrant.py --store-id <store_id> --product-id <product_id> --limit 5
-   ```
-
-6. **Interactive API Documentation:**
-   Swagger UI is available at `http://localhost:8000/docs`.
+3. **Interactive API Documentation:**
+   * Swagger UI: `http://localhost:8000/docs`
+   * ReDoc: `http://localhost:8000/redoc`
