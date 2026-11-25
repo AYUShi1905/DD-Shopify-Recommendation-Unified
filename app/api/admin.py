@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Header, Body
+from fastapi import APIRouter, HTTPException, Body, Depends
 from models.schemas import (
     SystemStatsResponse, 
     StoreOnboardRequest, 
@@ -8,28 +8,21 @@ from models.schemas import (
     StoreAttributesResponse
 )
 from services.admin import admin_service
-from core.config import settings
+from utils.auth import verify_admin
 import logging
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(verify_admin)])
 logger = logging.getLogger(__name__)
-
-async def verify_admin(x_admin_token: str = Header(None)):
-    if not x_admin_token or x_admin_token != settings.ADMIN_API_KEY:
-        print(f"===================={x_admin_token}")
-        raise HTTPException(status_code=401, detail="Unauthorized: Invalid Admin Token")
 
 @router.post("/{store_id}/onboard", response_model=StoreOnboardResponse)
 async def onboard_store(
     store_id: str,
-    request: StoreOnboardRequest = Body(...),
-    x_admin_token: str = Header(None)
+    request: StoreOnboardRequest = Body(...)
 ):
     """
     Onboards a merchant store by creating its dedicated Qdrant collection and Meilisearch index.
     Configures default indexes (brand, category, tags, price, is_available) plus merchant custom attributes.
     """
-    await verify_admin(x_admin_token)
     try:
         result = await admin_service.onboard_store(store_id, request.custom_attributes)
         return StoreOnboardResponse(**result)
@@ -42,13 +35,11 @@ async def onboard_store(
 @router.post("/{store_id}/attributes", response_model=StoreAttributeResponse)
 async def add_store_attribute(
     store_id: str,
-    request: StoreAttributeRequest = Body(...),
-    x_admin_token: str = Header(None)
+    request: StoreAttributeRequest = Body(...)
 ):
     """
     Dynamically registers a new filterable attribute index for an onboarded store.
     """
-    await verify_admin(x_admin_token)
     try:
         result = await admin_service.add_store_attribute(store_id, request.attribute_name, request.type)
         return StoreAttributeResponse(**result)
@@ -60,13 +51,11 @@ async def add_store_attribute(
 
 @router.get("/{store_id}/attributes", response_model=StoreAttributesResponse)
 async def get_store_attributes(
-    store_id: str,
-    x_admin_token: str = Header(None)
+    store_id: str
 ):
     """
     Retrieves all currently indexed filterable attributes and data types for a store.
     """
-    await verify_admin(x_admin_token)
     try:
         result = await admin_service.get_store_attributes(store_id)
         return StoreAttributesResponse(**result)
@@ -77,12 +66,11 @@ async def get_store_attributes(
         raise HTTPException(status_code=500, detail=f"Failed to retrieve attributes: {str(e)}")
 
 @router.get("/stats", response_model=SystemStatsResponse)
-async def get_system_stats(x_admin_token: str = Header(None)):
+async def get_system_stats():
     """
     GOD VIEW: Global operational stats across all isolated merchant collections.
     Requires X-Admin-Token header.
     """
-    await verify_admin(x_admin_token)
     try:
         stats = await admin_service.get_global_system_stats()
         return SystemStatsResponse(**stats)

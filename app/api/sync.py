@@ -1,19 +1,15 @@
 import logging
 from typing import List
-from fastapi import APIRouter, HTTPException, Request, Header
+from fastapi import APIRouter, HTTPException, Request, Depends
 from models.schemas import ProductUpsert, SyncResponse, StoreStatsResponse, DebugRequest
 from services.indexer import product_indexer
 from services.admin import admin_service
 from core.config import settings
+from utils.auth import verify_admin
 from utils.limiter import limiter, get_store_only_key
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-
-async def verify_admin(x_admin_token: str):
-    if not x_admin_token or x_admin_token != settings.ADMIN_API_KEY:
-        print(f"===================={x_admin_token}")
-        raise HTTPException(status_code=401, detail="Unauthorized: Invalid Admin Token")
 
 @router.post("/{store_id}/products", response_model=SyncResponse)
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
@@ -84,15 +80,17 @@ async def get_store_stats(store_id: str):
         logger.error(f"Stats API failed for {store_id}: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve store statistics.")
 
-@router.delete("/{store_id}/delete-store", response_model=SyncResponse)
+@router.delete(
+    "/{store_id}/delete-store",
+    response_model=SyncResponse,
+    dependencies=[Depends(verify_admin)],
+)
 @limiter.limit(settings.RATE_LIMIT_SYNC, key_func=get_store_only_key)
-async def delete_store(request: Request, store_id: str, x_admin_token: str = Header(None)):
+async def delete_store(request: Request, store_id: str):
     """
     Securely removes all data for a specific store from both Qdrant and Meilisearch.
     Requires X-Admin-Token for security.
     """
-    await verify_admin(x_admin_token)
-    
     try:
         await product_indexer.delete_store(store_id)
         return SyncResponse(

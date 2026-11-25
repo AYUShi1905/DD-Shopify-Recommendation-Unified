@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
         active_store_colls = [c.name for c in qdrant_colls.collections if c.name.startswith("store_")]
         
         meili_indexes = await meili_service.client.get_indexes()
-        active_meili = [idx.uid for idx in (meili_indexes.results or []) if idx.uid.startswith("store_")]
+        active_meili = [idx.uid for idx in (meili_indexes or []) if idx.uid.startswith("store_")]
         
         logger.info(
             f"SYSTEM READY: Multi-Tenant Core Active. "
