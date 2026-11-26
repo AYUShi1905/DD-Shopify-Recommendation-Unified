@@ -62,38 +62,44 @@ graph TD
 
 ---
 
-## 2. Standardized Dual-Write Ingestion Pipeline
-To keep both search and vector stores in sync, the ingestion pipeline follows a standardized workflow:
+## 2. Standardized Async Dual-Write Ingestion Pipeline
+Catalog ingestion is decoupled from the HTTP request lifecycle via **Redis + `arq`** (`app/services/queue.py` + `app/worker.py`):
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Merchant
     participant API as FastAPI (/sync/{store_id}/products)
+    participant Redis as Redis (arq + Sync Status)
+    participant Worker as arq Worker (worker.py)
     participant Embed as Embedding Service (Google GenAI)
     participant Meili as Meilisearch
     participant Qdrant as Qdrant VDB
 
     Merchant->>API: POST /sync/{store_id}/products (Tri-tier JSON)
-    Note over API: 1. Extract Search Core (Title, Brand, Category, Tags, Description)
-    API->>Embed: Batch vectorization (aembed_documents)
-    Embed-->>API: 768-dim Vectors
-    
-    par Dual-Write Persistence
-        API->>Meili: Add Documents (Payload + Primary Key)
-        API->>Qdrant: Upsert Points (Deterministic UUID, Vectors, Nested Metadata)
+    API->>Redis: Create sync:{store_id}:{sync_id} + enqueue 50-item batches
+    API-->>Merchant: 202 Accepted (sync_id, total_batches, total_products)
+
+    loop Per 50-product batch
+        Worker->>Redis: Dequeue batch + MGET delete tombstones
+        Worker->>Embed: Batch vectorization (aembed_documents)
+        Embed-->>Worker: 768-dim Vectors
+
+        par Dual-Write Persistence
+            Worker->>Meili: Add Documents (Payload + Primary Key)
+            Worker->>Qdrant: Upsert Points (Deterministic UUID, Vectors, Nested Metadata)
+        end
+
+        Worker->>Redis: HINCRBY completed_batches, synced_products
     end
-    
-    Meili-->>API: Success
-    Qdrant-->>API: Success
-    API-->>Merchant: SyncResponse (Count of synced items)
 ```
 
-1. **Deterministic Identity:** Product IDs are mapped to deterministic UUID5s using `store_id` and `product_id`.
-2. **Search Core Text:** Combines `title`, `brand`, `category`, `description`, and `tags` into a standardized string.
-3. **Google Vectorization:** Vectors are computed asynchronously in batches using LangChain's `aembed_documents`.
-4. **Normalized Metadata:** Metadata lists (colors, sizes, materials) are trimmed, lowercased, and deduplicated.
-5. **Parallel Upsert:** Products are written to Meilisearch (for text search) and Qdrant (for vector recommendations).
+1. **50-Product Batch Chunking:** Incoming payloads are split into 50-product `arq` jobs under a single parent `sync_id` so Redis payloads stay small and failed batches retry independently (`ARQ_MAX_TRIES = 3`).
+2. **Deterministic Identity:** Product IDs are mapped to deterministic UUID5s using `store_id` and `product_id`.
+3. **Delete Tombstones:** `DELETE /sync/{store_id}/products/{product_id}` writes a short-TTL timestamp in Redis so in-flight batches enqueued prior to deletion skip resurrecting deleted items.
+4. **Google Vectorization & Normalized Metadata:** Vectors are computed asynchronously in batches via `aembed_documents`; metadata lists are trimmed, lowercased, and deduplicated.
+5. **Dual-Write & Rollback:** Products are written to Meilisearch and Qdrant, rolling back Meilisearch if Qdrant fails.
+6. **Status Polling:** Callers poll `GET /sync/{store_id}/status/{sync_id}` (`queued`, `processing`, `completed`, `partial_failure`, `failed`).
 
 ---
 

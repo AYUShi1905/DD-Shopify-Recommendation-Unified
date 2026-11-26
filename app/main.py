@@ -9,6 +9,7 @@ from api.health import router as health_router
 from api.utils import router as utils_router
 from services.indexer import product_indexer
 from services.meilisearch_base import MeilisearchBaseService
+from services.queue import queue_service
 from core.config import settings
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -23,6 +24,7 @@ logging.basicConfig(
 )
 # Silence verbose third-party logs
 logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger("main")
@@ -46,11 +48,17 @@ async def lifespan(app: FastAPI):
         )
     except Exception as e:
         logger.error(f"SYSTEM CRITICAL: Failed to validate database clusters at startup: {str(e)}")
+
+    try:
+        await queue_service.init_pool()
+    except Exception as e:
+        logger.error(f"SYSTEM CRITICAL: Failed to connect Redis/arq queue pool at startup: {str(e)}")
     
     yield
     
     # SHUTDOWN: Clean up resources
     logger.info("SYSTEM SHUTDOWN: Closing connections...")
+    await queue_service.close_pool()
     await product_indexer.close()
     await meili_service.close()
 

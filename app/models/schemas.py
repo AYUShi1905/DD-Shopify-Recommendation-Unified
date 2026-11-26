@@ -41,6 +41,27 @@ class SyncResponse(BaseModel):
     message: str
     count: Optional[int] = 0
 
+class SyncQueuedResponse(BaseModel):
+    status: str = "queued"
+    message: str
+    sync_id: str
+    store_id: str
+    total_products: int
+    total_batches: int
+    batch_size: int
+
+class SyncStatusResponse(BaseModel):
+    sync_id: str
+    store_id: str
+    status: str
+    total_products: int
+    total_batches: int
+    completed_batches: int
+    failed_batches: int
+    synced_products: int
+    skipped_deleted: int
+    last_error: Optional[str] = None
+
 class DebugRequest(BaseModel):
     product_ids: List[str]
 

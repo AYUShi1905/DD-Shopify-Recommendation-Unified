@@ -18,8 +18,9 @@ The platform operates on a **Dedicated Multi-Tenant Architecture**:
 | | `POST` | `/admin/{store_id}/attributes` | Dynamically registers new filterable attribute index | Meili + Qdrant | `X-Admin-Token` |
 | | `GET` | `/admin/{store_id}/attributes` | Inspects active filterable attributes & types for store | Meili + Qdrant | `X-Admin-Token` |
 | | `DELETE` | `/sync/{store_id}/delete-store` | Drops isolated collection & index cleanly (<10ms) | Meili + Qdrant | `X-Admin-Token` (20 req/min) |
-| **2. Catalog Sync** | `POST` | `/sync/{store_id}/products` | Dual-writes catalog items to `store_{store_id}` | Meili + Qdrant | 20 req/min |
-| | `DELETE` | `/sync/{store_id}/products/{product_id}` | Deletes a single product from store's collection | Meili + Qdrant | 20 req/min |
+| **2. Catalog Sync** | `POST` | `/sync/{store_id}/products` | Queues 50-product batches to background `arq` worker (`202`) | Redis + `arq` Worker | 20 req/min |
+| | `GET` | `/sync/{store_id}/status/{sync_id}` | Polls batch progress & final status for a `sync_id` | Redis | None |
+| | `DELETE` | `/sync/{store_id}/products/{product_id}` | Deletes a single product & writes delete tombstone | Meili + Qdrant + Redis | 20 req/min |
 | | `GET` | `/sync/{store_id}/stats` | Returns tenant product count and status | Qdrant | None |
 | | `POST` | `/sync/{store_id}/debug` | Inspects raw Qdrant points, payloads & vectors | Qdrant | None (Dev Only) |
 | **3. Storefront Search** | `POST` | `/search/{store_id}` | Sub-10ms typo-tolerant storefront keyword search | **Meilisearch** | 300 req/min |
@@ -162,11 +163,12 @@ Drops the tenant's isolated Qdrant collection and Meilisearch index cleanly in *
 
 ## 2. Product Catalog Synchronization (`/sync`)
 
-### Upsert Products (Batch Ingestion)
-Synchronizes products into the store's dedicated Meilisearch index (for search) and Qdrant collection (for vector recommendations). Text attributes are vectorized using Google GenAI (`gemini-embedding-001`, 768 dimensions).
+### Upsert Products (Async Batch Ingestion)
+Validates store onboarding, splits incoming products into **50-product batches**, initializes a tracking hash under a single `sync_id` in Redis, and enqueues each batch to the background `arq` worker (`app/worker.py`) for Google GenAI embedding generation and dual-write persistence (Meilisearch + Qdrant).
 
 * **Method:** `POST`
 * **Path:** `/sync/{store_id}/products`
+* **Success Status:** `HTTP 202 Accepted`
 * **Rate Limit:** 20 requests / minute per store
 * **Pre-requisite:** The store must be onboarded first via `POST /admin/{store_id}/onboard`. Un-onboarded stores return `HTTP 404 Not Found`.
 
@@ -193,19 +195,47 @@ Synchronizes products into the store's dedicated Meilisearch index (for search) 
 ]
 ```
 
-**Response (`SyncResponse`):**
+**Response (`SyncQueuedResponse` — `202 Accepted`):**
 ```json
 {
-  "status": "success",
-  "message": "Successfully synced 1 products (Dual-Write Active)",
-  "count": 1
+  "status": "queued",
+  "message": "Queued 1 products across 1 batch(es).",
+  "sync_id": "a7f5d9c2-8b3e-4d1a-9f11-1234567890ab",
+  "store_id": "tech_world",
+  "total_products": 1,
+  "total_batches": 1,
+  "batch_size": 50
+}
+```
+
+---
+
+### Get Sync Job Status
+Returns batch progress and final status (`queued`, `processing`, `completed`, `partial_failure`, or `failed`) for an async `sync_id`.
+
+* **Method:** `GET`
+* **Path:** `/sync/{store_id}/status/{sync_id}`
+
+**Response (`SyncStatusResponse`):**
+```json
+{
+  "sync_id": "a7f5d9c2-8b3e-4d1a-9f11-1234567890ab",
+  "store_id": "tech_world",
+  "status": "completed",
+  "total_products": 1,
+  "total_batches": 1,
+  "completed_batches": 1,
+  "failed_batches": 0,
+  "synced_products": 1,
+  "skipped_deleted": 0,
+  "last_error": null
 }
 ```
 
 ---
 
 ### Delete Single Product
-Removes a specific product from both Meilisearch and Qdrant in the store's isolated collection.
+Removes a specific product from both Meilisearch and Qdrant in the store's isolated collection, and writes a short-TTL Redis delete tombstone so any in-flight queued sync batch skips resurrecting it.
 
 * **Method:** `DELETE`
 * **Path:** `/sync/{store_id}/products/{product_id}`
